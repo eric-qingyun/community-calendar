@@ -1,0 +1,28 @@
+{
+  "name": "community-calendar",
+  "version": "1.0.0",
+  "description": "支持多社区、群接龙和活动海报的开源活动日历",
+  "scripts": {
+    "test": "node --test test.mjs",
+    "build": "vite build && esbuild server.mjs --bundle --platform=node --format=esm --outfile=release/server.mjs",
+    "start": "node server.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.25.12",
+    "ipaddr.js": "^2.2.0",
+    "jsqr": "^1.4.0",
+    "lucide-react": "^0.546.0",
+    "playwright": "^1.61.1",
+    "qrcode": "^1.5.4",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4",
+    "vite": "^6.4.1"
+  },
+  "devDependencies": {
+    "prettier": "^3.6.2"
+  }
+}

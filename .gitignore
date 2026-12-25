@@ -1,0 +1,13 @@
+node_modules/
+data/
+dist/
+release/
+.env*
+*.db*
+screenshots/
+
+*.pem
+*.key
+*.sqlite*
+*.log
+.DS_Store

@@ -1,0 +1,21 @@
+[Unit]
+Description=Community activity calendar
+After=network.target
+[Service]
+DynamicUser=yes
+StateDirectory=community-calendar
+WorkingDirectory=/opt/community-calendar
+EnvironmentFile=/etc/community-calendar/service.env
+EnvironmentFile=-/etc/community-calendar/analysis.env
+Environment=DATA_DIR=/var/lib/community-calendar
+Environment=TRUST_NGINX=1
+ExecStart=/usr/bin/node /opt/community-calendar/server.mjs
+Restart=on-failure
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=yes
+UMask=0077
+[Install]
+WantedBy=multi-user.target
