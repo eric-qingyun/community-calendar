@@ -30,6 +30,7 @@ export default function Transfer({ all, slug }) {
     [community, choose] = useState(slug || ''),
     [people, names] = useState(false),
     [art, images] = useState(true),
+    [custom, setCustom] = useState(false),
     [from, start] = useState(''),
     [to, end] = useState(''),
     [busy, wait] = useState(false),
@@ -124,10 +125,11 @@ export default function Transfer({ all, slug }) {
   }
   return (
     <div className="migration">
-      <div className="actions">
+      <div className="transferTabs">
         {['导出数据', '导入数据'].map((t, i) => (
           <button
             key={t}
+            aria-pressed={imp === !!i}
             disabled={busy || done}
             className={imp === !!i ? 'primary' : 'border'}
             onClick={() => {
@@ -148,11 +150,11 @@ export default function Transfer({ all, slug }) {
       ) : imp ? (
         <>
           <p>
-            选择活动日历导出的 ZIP
-            文件。仅新增社区和活动，重复或冲突的活动会跳过。导入的名单和评论将公开显示，原浏览器身份不会迁移。
+            选择原始 ZIP
+            文件后可预览变更。确认后只新增社区和活动，跳过重复与冲突项。
           </p>
           <label>
-            选择迁移包
+            迁移包（ZIP）
             <input
               type="file"
               accept=".zip"
@@ -172,6 +174,7 @@ export default function Transfer({ all, slug }) {
               }}
             />
           </label>
+          <p>导入后名单和评论将公开显示，原浏览器身份不会迁移。</p>
           {preview && (
             <>
               <div className="migrationInfo">
@@ -213,7 +216,7 @@ export default function Transfer({ all, slug }) {
       ) : (
         <>
           <label>
-            导出范围
+            选择社区
             <select value={community} onChange={(e) => choose(e.target.value)}>
               <option value="">全部社区</option>
               {all.map((c) => (
@@ -223,63 +226,87 @@ export default function Transfer({ all, slug }) {
               ))}
             </select>
           </label>
-          <div className="migrationDates">
+          <label>
+            时间范围
+            <select
+              value={custom ? 'range' : 'all'}
+              onChange={(e) => {
+                setCustom(e.target.value === 'range')
+                start('')
+                end('')
+              }}
+            >
+              <option value="all">全部时间</option>
+              <option value="range">自定义日期</option>
+            </select>
+          </label>
+          {custom && (
+            <>
+              {' '}
+              <div className="migrationDates">
+                <label>
+                  开始日期
+                  <input
+                    type="date"
+                    value={from}
+                    onChange={(e) => start(e.target.value)}
+                  />
+                </label>
+                <label>
+                  结束日期
+                  <input
+                    type="date"
+                    value={to}
+                    onChange={(e) => end(e.target.value)}
+                  />
+                </label>
+              </div>
+              <p>
+                {from && to && from > to
+                  ? '结束日期不能早于开始日期'
+                  : '开始或结束日期留空，表示不限。'}
+              </p>
+            </>
+          )}
+          <div className="transferExtras">
+            <strong>附加内容</strong>
             <label>
-              开始日期
               <input
-                type="date"
-                value={from}
-                onChange={(e) => start(e.target.value)}
+                type="checkbox"
+                checked={people}
+                onChange={(e) => names(e.target.checked)}
               />
+              参与人名单与网页报名
             </label>
             <label>
-              结束日期
               <input
-                type="date"
-                value={to}
-                onChange={(e) => end(e.target.value)}
+                type="checkbox"
+                checked={art}
+                onChange={(e) => images(e.target.checked)}
               />
+              已缓存的活动配图<small>仅 ZIP</small>
             </label>
           </div>
-          <p>
-            日期留空导出全部时间。ZIP 用于迁移，含资料链接、评分和评论。Excel
-            仅用于查看活动清单。
-          </p>
-          <label>
-            <input
-              type="checkbox"
-              checked={people}
-              onChange={(e) => names(e.target.checked)}
-            />{' '}
-            包含参与人名单和网页报名
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={art}
-              onChange={(e) => images(e.target.checked)}
-            />{' '}
-            包含已缓存的活动配图（仅 ZIP）
-          </label>
-          <p>
-            请妥善保管文件。发起人和评论昵称会随活动导出，不含接口配置或浏览器标识。
-          </p>
+          <p>ZIP 可迁移活动、资料链接、评分和评论。Excel 仅含活动清单。</p>
           <div className="actions">
             <button
               className="primary"
-              disabled={busy}
+              disabled={busy || !!(from && to && from > to)}
               onClick={() => run(() => download(false))}
             >
               导出 ZIP
             </button>
             <button
               className="border"
-              disabled={busy}
+              disabled={busy || !!(from && to && from > to)}
               onClick={() => run(() => download(true))}
             >
               导出 Excel
             </button>
           </div>
+          <p>
+            文件包含发起人等公开信息，请妥善保管。接口配置和浏览器标识不会导出。
+          </p>
         </>
       )}
       {(busy || message) && (

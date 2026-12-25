@@ -3047,12 +3047,63 @@ article .description {
   min-width: 0;
   max-width: 100%;
 }
-.migration label:has(input[type='checkbox']) {
+.transferTabs,
+.migration .actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+}
+.migration .actions {
+  gap: 10px;
+}
+.transferTabs button {
+  border: 1.5px solid var(--ink, #171714);
+  height: 42px;
+}
+.transferTabs button + button {
+  border-left: 0;
+}
+.transferExtras {
+  background: #eeeade;
+  padding: 13px 15px 7px;
+  font-size: 14px;
+}
+.transferExtras strong {
+  display: block;
+  margin-bottom: 5px;
+}
+.transferExtras small {
+  color: #49483f;
+  font-weight: 500;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.migration .transferExtras label {
+  flex-direction: row;
+  justify-content: flex-start;
+  cursor: pointer;
+  font-weight: 500;
+  min-height: 39px;
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 8px;
 }
+.migration input[type='file'] {
+  height: auto;
+  padding: 10px;
+}
+.migration input[type='file']::file-selector-button {
+  background: #171714;
+  color: white;
+  padding: 7px 12px;
+  border: 0;
+  margin-right: 10px;
+}
 .migration input[type='checkbox'] {
+  flex: none;
+  padding: 0;
+  accent-color: #1547d1;
   width: 18px;
   height: 18px;
   margin: 0;
@@ -3078,5 +3129,11 @@ article .description {
   }
   .bar .community {
     max-width: 25vw;
+  }
+}
+
+@media (max-width: 400px) {
+  .migrationDates {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
