@@ -548,6 +548,13 @@ http
       )
     }
   })
-  .listen(Number(env.PORT || 3487), '127.0.0.1', () =>
-    console.log('Calendar listening on loopback'),
-  )
+  .on('error', (error) => {
+    if (error.code !== 'EADDRINUSE') throw error
+    console.error(
+      '端口 ' + error.port + ' 已被占用，请关闭已运行的实例或设置其他 PORT。详见 README。',
+    )
+    process.exit(1)
+  })
+  .listen(Number(env.PORT || 3487), '127.0.0.1', function () {
+    console.log('活动日历已启动，本机访问 http://127.0.0.1:' + this.address().port + '/')
+  })

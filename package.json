@@ -5,6 +5,7 @@
   "scripts": {
     "test": "node --test test.mjs",
     "build": "vite build && esbuild server.mjs --bundle --platform=node --format=esm --outfile=release/server.mjs",
+    "prestart": "node scripts/prestart.mjs",
     "start": "node server.mjs"
   },
   "keywords": [],
