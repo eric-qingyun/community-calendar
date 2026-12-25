@@ -13,6 +13,7 @@
   "type": "module",
   "dependencies": {
     "esbuild": "^0.25.12",
+    "fflate": "^0.8.4",
     "ipaddr.js": "^2.2.0",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.546.0",
@@ -20,7 +21,8 @@
     "qrcode": "^1.5.4",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "vite": "^6.4.1"
+    "vite": "^6.4.1",
+    "write-excel-file": "^4.1.23"
   },
   "devDependencies": {
     "prettier": "^3.6.2"

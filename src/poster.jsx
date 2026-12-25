@@ -680,7 +680,10 @@ export function Poster({ e, name, run, busy, back, provider, pick }) {
     [src, setSrc] = useState('')
   useEffect(() => {
     run(async () => {
-      setSrc(await poster(e, name))
+      const saved = e.importedCover
+        ? await api('events/' + e.id + '/cover').catch(() => null)
+        : null
+      setSrc(await poster(e, name, saved).catch(() => poster(e, name)))
       const rows = await api('providers?models=1')
       setList(rows)
       if (provider !== 'private' && !rows.some((r) => r.id === provider))

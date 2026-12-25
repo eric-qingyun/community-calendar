@@ -3024,3 +3024,59 @@ article .description {
     display: none;
   }
 }
+.migration {
+  display: grid;
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.migration > *,
+.migrationDates label {
+  min-width: 0;
+}
+.migration .actions,
+.migration p {
+  margin: 0;
+}
+.migrationDates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.migration input,
+.migration select {
+  min-width: 0;
+  max-width: 100%;
+}
+.migration label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.migration input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.migrationInfo {
+  background: #fff0bd;
+  border-left: 4px solid #ffbf0e;
+  padding: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+@media (max-width: 540px) {
+  .bar .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .bar .api {
+    padding: 0;
+    min-width: 28px;
+  }
+  .bar {
+    gap: 6px;
+  }
+  .bar .community {
+    max-width: 25vw;
+  }
+}

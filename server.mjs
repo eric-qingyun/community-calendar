@@ -1,3 +1,4 @@
+import { transfer } from './transfer.mjs'
 import { ranking } from './ranking.mjs'
 import { eventPhase } from './src/eventPhase.js'
 import { engagementService } from './engagement.mjs'
@@ -176,7 +177,7 @@ function find(id, visitor) {
   check(row, '活动已删除或不存在', 404)
   return event(row)
 }
-async function bodyOf(req) {
+async function bodyOf(req, max = 16384) {
   check(
     req.headers['content-type']?.split(';')[0] === 'application/json',
     '请求格式错误',
@@ -186,7 +187,7 @@ async function bodyOf(req) {
     n = 0
   for await (const part of req) {
     n += part.length
-    check(n <= 16384, '内容太长', 413)
+    check(n <= max, '内容太长', 413)
     buf.push(part)
   }
   let data
@@ -254,6 +255,18 @@ function update(e, body, method) {
   }
 }
 const engagement = engagementService({ db, sql, check, limit, publicName })
+const migration = transfer({
+  sql,
+  db,
+  clean,
+  check,
+  publicName,
+  roster,
+  replaceRoster,
+  engagement,
+  imageType,
+  validDay,
+})
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -340,6 +353,16 @@ http
           // Allow a room of attendees on one network to respond together.
           limit('feedback:' + ip, 180)
         } else limit('write' + ip, 40)
+        if (path === '/api/transfer' && m === 'POST') {
+          limit('transfer' + ip, 12)
+          const request = await bodyOf(req, 32 * 1024 * 1024)
+          if (request.action === 'export')
+            return send(migration.download(request))
+          check(['preview', 'import'].includes(request.action))
+          return send(
+            migration.upload(request.data, request.action === 'import'),
+          )
+        }
         body = await bodyOf(req)
       }
       if (path === '/api/providers/test' && m === 'POST') {
@@ -426,7 +449,23 @@ http
       check(route, '路径不存在', 404)
       const [, id, action] = route
       if (m === 'GET') {
-        if (id) return send(find(id, visitor))
+        if (id) {
+          const item = find(id, visitor)
+          if (action === 'cover') {
+            const row = sql(
+              "SELECT image FROM covers WHERE event=? AND source='import'",
+            ).get(id)
+            check(row, '无配图', 404)
+            const img = Buffer.from(row.image)
+            return send(img, imageType(img))
+          }
+          return send({
+            ...item,
+            importedCover: !!sql(
+              "SELECT 1 FROM covers WHERE event=? AND source='import'",
+            ).get(id),
+          })
+        }
         const from = u.searchParams.get('from'),
           to = u.searchParams.get('to')
         check(

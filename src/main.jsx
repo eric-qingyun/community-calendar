@@ -1,3 +1,5 @@
+import Transfer from './Transfer.jsx'
+import { Database } from 'lucide-react'
 import React, { useState as state, useEffect as effect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -682,6 +684,15 @@ function App() {
             </>,
           )}
           <div className="grow" />
+          <button
+            className="api"
+            aria-label="数据管理"
+            title="数据管理"
+            onClick={() => show('数据管理')}
+          >
+            <Database />
+            <span>数据管理</span>
+          </button>
           <button className="api" aria-label="API" onClick={() => show('API')}>
             <Settings2 />
             <span>API</span>
@@ -1326,6 +1337,7 @@ function App() {
               </div>
             </>
           )}
+          {modal === '数据管理' && <Transfer all={all} slug={slug} />}
           {modal === 'API' && (
             <Providers {...{ run, busy, toast, apiChoices, chooseProvider }} />
           )}

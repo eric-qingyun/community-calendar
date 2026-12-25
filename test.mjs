@@ -127,10 +127,7 @@ test('isolated calendar and shared providers', async (t) => {
   await vote(alice, true)
   const sync = (names, revision, code = 200) =>
     call(path + '/roster', 'PUT', { names, revision }, code)
-  const withList = await sync(
-    ['甲', '丙', '丙', ' Test User ', 'test user'],
-    0,
-  )
+  const withList = await sync(['甲', '丙', '丙', ' Test User ', 'test user'], 0)
   assert.deepEqual(withList.participants, ['甲', '丙', 'Test User'])
   assert.equal(withList.count, 3)
   assert.equal(withList.mine, true)
@@ -505,7 +502,11 @@ test('activity links, one score per browser, comment ownership and pagination', 
   )
   const comment = 'comments/' + c.id
   for (const m of ['PUT', 'DELETE']) await send(comment, m, c, 403, bob)
-  const edited = await send(comment, 'PUT', { ...c, name: '访客甲', text: '赞' })
+  const edited = await send(comment, 'PUT', {
+    ...c,
+    name: '访客甲',
+    text: '赞',
+  })
   assert.equal(edited.comments[0].text, '赞')
   await send(comment, 'DELETE', c, 409)
   assert.equal((await send(comment, 'DELETE', { version: 2 })).total, 0)
@@ -1211,4 +1212,48 @@ test('random selection reuses a cached cover, explicit model selection generates
   for (const provider of [ids[0], 'shared', ids[1]])
     await service.cover(e, 'ip', { provider })
   assert.deepEqual(seen, ['alpha', 'beta'])
+})
+
+test('public transfer previews, rolls back errors, preserves records and skips existing events', async (t) => {
+  const a = await setup(t),
+    b = await setup(t)
+  const e = await a.call('events', 'POST', {
+    ...a.event,
+    roster: ['甲'],
+    links: [{ title: '资料', url: 'https://example.org' }],
+  })
+  const path = 'events/' + e.id
+  await a.call(path + '/vote', 'PUT', { mine: true, name: '乙' })
+  await a.call(path, 'PUT', { ...e, day: '2020-01-01' })
+  await a.call(path + '/comments', 'POST', { text: '很棒' })
+  await a.call(path + '/rating', 'PUT', { score: 5 })
+  const data = await a.call('transfer', 'POST', {
+    action: 'export',
+    slug: a.event.community,
+    people: true,
+    art: true,
+  })
+  assert.equal(data.events.length, 1)
+  assert(!JSON.stringify(data).includes('visitor'))
+  const send = (action, data, status = 200) =>
+    b.call('transfer', 'POST', { action, data }, status)
+  assert.equal((await send('preview', data)).added, 1)
+  await b.call(path, 'GET', undefined, 404)
+  await send('import', { ...data, events: [...data.events, {}] }, 400)
+  await b.call(path, 'GET', undefined, 404)
+  assert.equal((await send('import', data)).added, 1)
+  assert.equal((await send('import', data)).duplicate, 1)
+  assert.deepEqual((await b.call(path)).participants, ['甲', '乙'])
+  assert.deepEqual(
+    await b.call('transfer', 'POST', {
+      action: 'export',
+      slug: '',
+      people: true,
+      art: true,
+    }),
+    data,
+  )
+  data.events[0].title = '修改'
+  assert.equal((await send('import', data)).conflict, 1)
+  assert.equal((await b.call(path)).title, e.title)
 })

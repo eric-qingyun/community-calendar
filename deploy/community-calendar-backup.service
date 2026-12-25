@@ -1,0 +1,6 @@
+[Unit]
+Description=Community Calendar SQLite backup
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/community-calendar/deploy/backup.py

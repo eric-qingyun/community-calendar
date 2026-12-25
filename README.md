@@ -50,3 +50,23 @@ Linux 部署可参考 [systemd 服务](deploy/calendar.service) 和 [Nginx 示�
 ## 许可证
 
 [ISC](LICENSE)。允许复制、修改、分发及商业使用，请保留版权和许可声明。
+
+## 数据管理和跨站迁移
+
+任何访客都能打开顶部「数据管理」（手机为数据库图标），无需密码。可按社区或全站、日期范围导出。Excel 用于统计，迁移请选 ZIP。完整迁移需勾选名单和配图。ZIP 是明文文件，含公开活动、资料链接、评分、评论以及选中的名单和缓存配图。既有海报需在新站重新生成，以更新二维码。未迁移 API 配置、浏览器身份和已删除记录。原浏览器不能认领导入的报名、评分和评论，可通过编辑活动移除报名。
+
+目标站选择原始 ZIP，检查预览，再确认导入。仅新增，已有 ID 或同社区同日同开始时间同名活动会跳过。社区名称与网址不匹配时整批拒绝。单批建议小于 30 MiB，最多 500 社区、5000 活动、50000 条参与及互动记录，超出时按社区和日期拆分。反向代理应仅对 /api/transfer 放宽到 32 MiB，见 deploy/https.conf。开放导入允许访客提交自填的历史评价和名单，请按社区需要配置网关限流或访问控制。
+
+## 服务器本地自动备份（可选）
+
+适用于 Linux、Python 3 和 systemd。将 deploy/backup.py 放入 /opt/community-calendar/deploy/，使用与示例服务相同的数据路径。自定义路径请在备份服务设置 DATA_DIR 和 BACKUP_DIR。在项目根目录执行以下命令。
+
+```sh
+sudo install -m644 deploy/community-calendar-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start community-calendar-backup.service
+sudo systemctl enable --now community-calendar-backup.timer
+sudo systemctl list-timers community-calendar-backup.timer
+```
+
+北京时间每天 03:15 在线备份 SQLite 并执行完整性检查。/var/backups/community-calendar 下按日、周、月分别保留最近 30、12、12 个周期的最后一份成功快照。快照仅 root 可读，未额外加密，包含服务端数据，禁止放入网站目录或 Git。单独安全保存服务密钥。恢复时先停站并保留当前整个数据目录，用核验过的快照替换 events.db，移开旧 WAL 和 SHM 文件，恢复目录和文件原有属主及权限，使用原密钥重启并检查。单机备份无法应对整机丢失。
