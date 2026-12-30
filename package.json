@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "支持多社区、群接龙和活动海报的开源活动日历",
   "scripts": {
-    "test": "node --test test.mjs",
+    "test": "node --test test.mjs sync*.test.mjs",
     "build": "vite build && esbuild server.mjs --bundle --platform=node --format=esm --outfile=release/server.mjs",
     "prestart": "node scripts/prestart.mjs",
     "start": "node server.mjs"

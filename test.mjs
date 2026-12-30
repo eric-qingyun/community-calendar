@@ -1257,3 +1257,7 @@ test('public transfer previews, rolls back errors, preserves records and skips e
   assert.equal((await send('import', data)).conflict, 1)
   assert.equal((await b.call(path)).title, e.title)
 })
+test('接龙识别不吞掉名单后的通知，不把分享提纲当名单',()=>{
+  assert.deepEqual(splitRelay('#接龙\n明晚七点分享会\n1. 嘉宾介绍\n2. 圆桌问答').names,[])
+  assert.deepEqual(splitRelay('#接龙\n读书会\n1 小甲\n2 小乙\n\n补充：请带一本书'),{text:'读书会\n补充：请带一本书',names:['小甲','小乙'],host:'小甲'})
+})

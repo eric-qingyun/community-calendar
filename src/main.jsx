@@ -1,4 +1,5 @@
 import Transfer from './Transfer.jsx'
+import { SyncLocations } from './Sync.jsx'
 import { Database } from 'lucide-react'
 import React, { useState as state, useEffect as effect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -493,7 +494,12 @@ function App() {
     const timer = setTimeout(
       () => {
         api(
-          rankPath || 'events?from=' + from + '&to=' + to,
+          rankPath ||
+            'events?from=' +
+              from +
+              '&to=' +
+              to +
+              (slug ? '&community=' + encodeURIComponent(slug) : ''),
           'GET',
           undefined,
           controller.signal,
@@ -519,10 +525,26 @@ function App() {
     }
   }, [from, to, rev, rankPath])
   effect(() => {
-    if (modal !== '活动详情') return
-    const latest = data.events.find((row) => row.id === item?.id)
-    if (latest) setItem(latest)
-  }, [data])
+    if (!page || !item?.id || modal !== '活动详情' || busy) return
+    const controller = new AbortController()
+    api('events/' + item.id, 'GET', undefined, controller.signal)
+      .then((latest) => {
+        if (controller.signal.aborted) return
+        if (latest.community !== item.community || latest.id !== item.id)
+          location.replace(link(latest))
+        else setItem(latest)
+      })
+      .catch((e) => {
+        if (controller.signal.aborted) return
+        if (e.status === 404) {
+          show('找不到活动')
+          err(
+            '活动已删除或不存在。最近删除的活动可在「数据管理 → 回收站」中恢复。',
+          )
+        } else err('活动暂时无法刷新，请检查网络。')
+      })
+    return () => controller.abort()
+  }, [rev, page, item?.id, modal, busy])
   effect(() => {
     document.title =
       (page && item
@@ -1101,6 +1123,9 @@ function App() {
               )}
             </>
           )}
+          {slug && all.some((c) => c.slug === slug) && (
+            <SyncLocations slug={slug} />
+          )}
           <footer>
             <span>北京时间 · UTC+8</span>
             <span>自由发布 · 无需登录</span>
@@ -1228,6 +1253,7 @@ function App() {
                   Modal={Modal}
                   toast={toast}
                 />
+                <SyncLocations slug={item.community} event={item.id} />
               </section>
             </article>
           ) : (
@@ -1315,7 +1341,7 @@ function App() {
           {modal === '删除活动' && (
             <>
               <h3>确定删除「{item.title}」？</h3>
-              <p>所有人将无法再查看或报名此活动。</p>
+              <p>活动将移入回收站，30 天内可恢复。已连接的站点也会同步删除。</p>
               <div className="actions">
                 <button className="border" onClick={() => show('活动详情')}>
                   取消
@@ -1337,7 +1363,9 @@ function App() {
               </div>
             </>
           )}
-          {modal === '数据管理' && <Transfer all={all} slug={slug} />}
+          {modal === '数据管理' && (
+            <Transfer all={all} slug={page && item ? item.community : slug} />
+          )}
           {modal === 'API' && (
             <Providers {...{ run, busy, toast, apiChoices, chooseProvider }} />
           )}
@@ -1474,8 +1502,9 @@ function Editor({
             </p>
           )}
           <label>
-            所属社区
+            所属社区{e.syncBound && '（同步活动不可更换社区）'}
             <select
+              disabled={!!e.syncBound}
               required
               value={e.community}
               onChange={(ev) => pickCommunity(ev.target.value)}

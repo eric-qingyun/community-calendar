@@ -1,7 +1,8 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { api, today } from './utils'
 import { zipSync, strToU8, strFromU8 } from 'fflate'
-import { Download, Upload } from 'lucide-react'
+import { ArrowLeftRight, Download, Upload, Trash2 } from 'lucide-react'
+import Sync from './Sync.jsx'
 
 const archive = (bytes) => zipSync({ 'calendar.json': bytes }, { level: 0 })
 async function read(file) {
@@ -26,7 +27,7 @@ async function read(file) {
   return JSON.parse(strFromU8(body))
 }
 export default function Transfer({ all, slug }) {
-  const [imp, setImp] = useState(false),
+  const [tab, setTab] = useState(0),
     [community, choose] = useState(slug || ''),
     [people, names] = useState(false),
     [art, images] = useState(true),
@@ -126,19 +127,19 @@ export default function Transfer({ all, slug }) {
   return (
     <div className="migration">
       <div className="transferTabs">
-        {['导出数据', '导入数据'].map((t, i) => (
+        {['导出数据', '导入数据', '双向同步', '回收站'].map((t, i) => (
           <button
             key={t}
-            aria-pressed={imp === !!i}
+            aria-pressed={tab === i}
             disabled={busy || done}
-            className={imp === !!i ? 'primary' : 'border'}
+            className={tab === i ? 'primary' : 'border'}
             onClick={() => {
-              setImp(!!i)
+              setTab(i)
               msg('')
               set(null)
             }}
           >
-            {i ? <Upload /> : <Download />}
+            {[<Download />, <Upload />, <ArrowLeftRight />, <Trash2 />][i]}
             {t}
           </button>
         ))}
@@ -147,7 +148,11 @@ export default function Transfer({ all, slug }) {
         <button className="primary" onClick={() => location.reload()}>
           刷新查看日历
         </button>
-      ) : imp ? (
+      ) : tab === 3 ? (
+        <Trash all={all} slug={community} choose={choose} />
+      ) : tab === 2 ? (
+        <Sync all={all} slug={slug} />
+      ) : tab === 1 ? (
         <>
           <p>
             选择原始 ZIP
@@ -178,6 +183,12 @@ export default function Transfer({ all, slug }) {
           {preview && (
             <>
               <div className="migrationInfo">
+                {!!preview.stats.legacy && (
+                  <p>
+                    有 {preview.stats.legacy}{' '}
+                    场活动来自旧版迁移包，缺少来源信息。请先核对，避免与已连接站点的记录重复。
+                  </p>
+                )}
                 新增社区 {preview.stats.communities} 个 · 新增活动{' '}
                 {preview.stats.added} 场<br />
                 重复 {preview.stats.duplicate} 场 · 冲突{' '}
@@ -315,5 +326,94 @@ export default function Transfer({ all, slug }) {
         </div>
       )}
     </div>
+  )
+}
+
+function Trash({ all, slug, choose }) {
+  const [rows, setRows] = useState(null),
+    [message, setMessage] = useState(''),
+    [busy, wait] = useState(false)
+  useEffect(() => {
+    const ctrl = new AbortController()
+    setRows(null)
+    setMessage('')
+    api(
+      'trash?community=' + encodeURIComponent(slug),
+      'GET',
+      undefined,
+      ctrl.signal,
+    )
+      .then((data) => {
+        if (!ctrl.signal.aborted) setRows(data)
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) setMessage(e.message)
+      })
+    return () => ctrl.abort()
+  }, [slug])
+  async function restore(row) {
+    if (
+      !window.confirm(
+        '恢复「' +
+          row.title +
+          '」及其名单、资料和评价？已连接的站点也将同步恢复。',
+      )
+    )
+      return
+    wait(true)
+    try {
+      await api('trash/restore', 'POST', { id: row.id, version: row.version })
+      location.reload()
+    } catch (e) {
+      setMessage(e.message)
+      wait(false)
+    }
+  }
+  return (
+    <>
+      <label>
+        选择社区
+        <select
+          value={slug}
+          disabled={busy}
+          onChange={(e) => choose(e.target.value)}
+        >
+          <option value="">全部社区</option>
+          {all.map((c) => (
+            <option key={c.slug} value={c.slug}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>活动删除后保留 30 天。恢复时会一并找回报名、资料链接、评分和评论。</p>
+      <p role="status">
+        {message || (!rows ? '正在读取…' : !rows.length ? '回收站为空。' : '')}
+      </p>
+      {rows?.map((row) => (
+        <div className="trashRow" key={row.id}>
+          <div>
+            <strong>{row.title}</strong>
+            <p>
+              {all.find((c) => c.slug === row.community)?.name} · {row.day}
+            </p>
+            <p>
+              {new Date(row.expires).toLocaleString('zh-CN', {
+                timeZone: 'Asia/Shanghai',
+                hour12: false,
+              })}{' '}
+              到期
+            </p>
+          </div>
+          <button
+            disabled={busy}
+            className="border"
+            onClick={() => restore(row)}
+          >
+            恢复
+          </button>
+        </div>
+      ))}
+    </>
   )
 }

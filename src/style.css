@@ -3056,9 +3056,13 @@ article .description {
 .migration .actions {
   gap: 10px;
 }
+.migration > .transferTabs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .transferTabs button {
   border: 1.5px solid var(--ink, #171714);
   height: 42px;
+  padding: 0 5px;
 }
 .transferTabs button + button {
   border-left: 0;
@@ -3115,6 +3119,206 @@ article .description {
   font-size: 14px;
   line-height: 1.7;
 }
+.siteList {
+  margin-top: 22px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  background: #eeece2;
+}
+.syncBox .siteList {
+  margin-top: 0;
+}
+.siteList summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  min-height: 46px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+}
+.siteList summary::-webkit-details-marker {
+  display: none;
+}
+.siteList summary svg:first-child {
+  color: var(--blue);
+}
+.siteList summary svg:last-child {
+  margin-left: auto;
+}
+.siteList[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.siteList small {
+  font-size: 12px;
+  color: #58574e;
+  font-weight: 400;
+}
+.siteContent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 12px 12px;
+  gap: 5px;
+}
+.siteContent p {
+  margin: 5px 2px 0;
+}
+.siteEntry {
+  display: grid;
+  gap: 3px 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  background: #fffef9;
+  padding: 11px;
+}
+.siteEntry a {
+  justify-self: start;
+  color: var(--blue);
+  white-space: normal;
+  min-width: 0;
+}
+.siteEntry svg {
+  width: 15px;
+}
+.siteEntry small {
+  grid-column: 1 / -1;
+}
+.siteEntry b {
+  background: var(--ink);
+  color: white;
+  font-size: 12px;
+  padding: 3px 7px;
+}
+.siteEntry .isVerified {
+  background: var(--blue);
+}
+.siteEntry .unverified {
+  background: #ffefb7;
+  color: var(--ink);
+}
+@media (max-width: 540px) {
+  .siteList summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 8px;
+  }
+  .siteList summary small {
+    grid-area: 2 / 2;
+  }
+  .siteList summary svg:last-child {
+    grid-area: 1 / 3;
+  }
+}
+@media (max-width: 400px) {
+  .migration .siteEntry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .migration .siteEntry small {
+    width: 100%;
+  }
+}
+.syncBox,
+.syncPeer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.syncBox form {
+  gap: 10px;
+}
+.syncConnect {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 10px;
+}
+.syncConnect button,
+.syncTools button {
+  padding: 0 10px;
+  min-height: 39px;
+}
+.syncConnect .primary:disabled {
+  opacity: 0.72;
+}
+.syncLine,
+.syncTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+.syncLine button {
+  color: var(--blue);
+  font-size: 14px;
+  min-height: 36px;
+}
+.syncLine button:disabled {
+  opacity: 0.55;
+}
+.syncLine svg {
+  width: 15px;
+}
+.syncPeer {
+  background: #fffef9;
+  border: 1px solid #cecabe;
+  padding: 13px;
+  gap: 5px;
+}
+.syncLine strong {
+  min-width: 0;
+}
+.syncLine span {
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--shade, #eeebe1);
+  padding: 3px 6px;
+}
+.syncLine .blue {
+  color: var(--blue);
+}
+.syncLine .red {
+  color: #a1200c;
+}
+.syncTools {
+  justify-content: flex-end;
+  margin-top: 5px;
+}
+.syncTools .danger {
+  padding: 0;
+  margin-right: auto;
+}
+.syncChecks,
+.syncConflicts {
+  max-height: min(32vh, 250px);
+  overflow-y: auto;
+}
+.syncChecks label span {
+  min-width: 0;
+}
+.syncChecks label small {
+  white-space: normal;
+  max-width: 48%;
+}
+.syncConflicts {
+  margin: 0;
+  padding-left: 18px;
+  color: #a1200c;
+  font-size: 13px;
+}
+@media (max-width: 384px) {
+  .transferTabs svg {
+    display: none;
+  }
+  .syncConnect button,
+  .syncTools button {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+}
 @media (max-width: 540px) {
   .bar .brand {
     font-size: 0;
@@ -3135,5 +3339,32 @@ article .description {
 @media (max-width: 400px) {
   .migrationDates {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.trashRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fffdf7;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.trashRow button {
+  flex: none;
+}
+.trashRow p {
+  margin: 4px 0 0;
+}
+@media (max-width: 490px) {
+  .migration > .transferTabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .migration > .transferTabs button:nth-child(3) {
+    border-left: 1.5px solid var(--ink, #171714);
+  }
+  .migration > .transferTabs button:nth-child(n + 3) {
+    border-top: 0;
   }
 }

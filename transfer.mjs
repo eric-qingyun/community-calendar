@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 export function transfer({
   sql,
+  store,
   db,
   clean,
   check,
@@ -61,6 +62,7 @@ export function transfer({
     ).iterate(from || '2000-01-01', to || '2099-12-31', slug, slug)) {
       const item = {
         id: row.id,
+        origin: store().metadata(row.id, people),
         ...clean(JSON.parse(row.content)),
         ...record(row.id, people, art),
       }
@@ -124,6 +126,17 @@ export function transfer({
             allowed.has(e.community),
         )
         const item = clean(e)
+        if (!e.origin || e.origin.legacy)
+          counts.legacy = (counts.legacy || 0) + 1
+        if (
+          store().resolve(id) !== id ||
+          sql(
+            "SELECT 1 FROM sync_parts WHERE event=? AND kind='event' AND data IS NULL",
+          ).get(id)
+        ) {
+          counts.conflict++
+          continue
+        }
         const prev = sql('SELECT content,deleted FROM events WHERE id=?').get(
           id,
         )
@@ -140,8 +153,15 @@ export function transfer({
         }
         if (
           sql(
-            "SELECT 1 FROM events WHERE deleted=0 AND day=? AND json_extract(content,'$.community')=? AND json_extract(content,'$.title')=? AND json_extract(content,'$.start')=?",
-          ).get(item.day, item.community, item.title, item.start)
+            "SELECT 1 FROM events WHERE deleted=0 AND day=? AND json_extract(content,'$.community')=? AND json_extract(content,'$.title')=? AND json_extract(content,'$.start')=? AND json_extract(content,'$.end')=? AND json_extract(content,'$.location')=?",
+          ).get(
+            item.day,
+            item.community,
+            item.title,
+            item.start,
+            item.end,
+            item.location,
+          )
         ) {
           counts.conflict++
           continue
@@ -152,7 +172,8 @@ export function transfer({
           JSON.stringify(item),
         )
         engagement.initialLinks(id, e.links)
-        replaceRoster(id, roster(e.roster))
+        if (e.roster?.length || !e.origin || e.origin.roster?.length)
+          replaceRoster(id, roster(e.roster))
         check([e.votes, e.comments, e.ratings].every(Array.isArray))
         total +=
           e.votes.length +
@@ -205,6 +226,7 @@ export function transfer({
             "INSERT INTO covers(event,version,image,source) VALUES(?,1,?,'import')",
           ).run(id, img)
         }
+        store().seed(id, e.origin)
         counts.added++
       }
       db.exec(commit ? 'COMMIT' : 'ROLLBACK')

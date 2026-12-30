@@ -59,6 +59,20 @@ curl -fsS -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:3487/api/providers
 3. 运行 `sudo nginx -t`，通过后执行 `sudo systemctl reload nginx`。在浏览器访问自己的 HTTPS 首页，打开社区菜单，确认活动列表加载正常。在自己的测试社区试发活动并用另一台设备验证二维码。
 4. 分享社区专属网址时，直接复制创建社区后浏览器中的地址。示例社区 `/demo` 会保留，可以另建真实社区，无需修改源码。
 
+## 可选的跨域名双向同步
+
+两边按上面的方式部署后，即可在网页的「数据管理 → 双向同步」配对，无需提前配置对方 IP、共享数据库、交换服务密钥或在浏览器手动填令牌。反向代理须保留 Authorization，勿缓存同步接口的响应。任何访客都能确认配对和变更范围，请先阅读[连接步骤和数据边界](sync.md)。
+
+若需在受控网络中预置对端，另可在源码目录运行 `node scripts/pair.mjs <A站根网址> <B站根网址> all`，最后一项也可以是以英文逗号分隔的社区后缀。两份文件在 `data/sync-pair/` 中，分别交给对应站点，受限保存。不要在网页对同一对站点重复配对。给服务进程设置 `CALENDAR_SYNC_FILE` 指向本站可读的那一份 JSON 配置后重启。使用示例的 DynamicUser 时，可在 systemd 的服务覆盖配置中使用以下设置，由 systemd 读取仅 root 可读的文件。
+
+```ini
+[Service]
+LoadCredential=sync.json:/etc/community-calendar/sync.json
+Environment=CALENDAR_SYNC_FILE=%d/sync.json
+```
+
+预置连接按双方允许范围的交集交换数据，访客可在各站修改本站范围，超出配置上限的社区不会同步。预置连接需由部署者删除。文件只含站点间的专用凭据及设置，需单独备份，不能提交到仓库。
+
 ## 可选的 AI 接口
 
 手动发布活动和生成模板海报都不需要 AI 接口。要启用 AI，准备支持对应 OpenAI 兼容请求的公网 HTTPS 接口，使用默认 443 端口和域名，不能直接使用 IP 地址。

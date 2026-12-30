@@ -405,7 +405,13 @@ export function Schedule(props) {
   useEffect(() => {
     let disposed = false
     setSource(null)
-    api('events?from=' + start + '&to=' + end)
+    api(
+      'events?from=' +
+        start +
+        '&to=' +
+        end +
+        (community ? '&community=' + encodeURIComponent(community) : ''),
+    )
       .then((data) => {
         if (disposed) return
         const items = data.events

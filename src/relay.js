@@ -1,6 +1,8 @@
 // Only the final numbered block is a roster. Preserve numbered talk outlines.
 function entry(line) {
-  const match = line.trim().match(/^([0-9０-９]{1,4})[.、．)）:：]\s*(.*)$/u)
+  const match = line
+    .trim()
+    .match(/^([0-9０-９]{1,4})(?:[.、．)）:：]\s*|\s+)(.*)$/u)
   return (
     match && {
       number: Number(match[1].normalize('NFKC')),
@@ -42,11 +44,23 @@ export function splitRelay(raw) {
       /(?:内容|议程|流程|安排|提纲|问题|主题|事项|环节)\s*[:：]?$/.test(intro)
     )
       continue
-    const rest = lines
-      .slice(i + 1)
-      .map(entry)
-      .filter(Boolean)
-    if (rest.length && rest[0].number <= 1) continue
+    const rest = []
+    let end = i
+    for (let j = i + 1; j < lines.length; j++) {
+      if (!lines[j].trim()) continue
+      const next = entry(lines[j])
+      if (!next || !next.name) break
+      if (next.number <= (rest.at(-1)?.number ?? 1)) break
+      rest.push(next)
+      end = j
+    }
+    const agenda =
+      /^(?:开场|主持人介绍|嘉宾介绍|自我介绍|签到入场|活动介绍|圆桌|自由交流|互动问答|主题分享|分组讨论|总结|休息|合影|如何|为什么|什么是|\d{1,2}[:：点])|[。；！？?]$/
+    if (
+      agenda.test(first.name) ||
+      (rest.length && rest.every((x) => agenda.test(x.name)))
+    )
+      continue
     if (
       !marker &&
       !rest.length &&
@@ -59,7 +73,15 @@ export function splitRelay(raw) {
     const names = uniqueNames(
       [first, ...rest].map((item) => nickname(item.name)),
     )
-    return { text: intro, host: names[0] || '', names }
+    const footer = lines
+      .slice(end + 1)
+      .join('\n')
+      .trim()
+    return {
+      text: [intro, footer].filter(Boolean).join('\n'),
+      host: names[0] || '',
+      names,
+    }
   }
   return { text, host: '', names: [] }
 }

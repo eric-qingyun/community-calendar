@@ -1,3 +1,4 @@
+import { calendarSync } from './sync.mjs'
 import { transfer } from './transfer.mjs'
 import { ranking } from './ranking.mjs'
 import { eventPhase } from './src/eventPhase.js'
@@ -59,11 +60,11 @@ db.exec(
   "CREATE TABLE IF NOT EXISTS communities(slug TEXT PRIMARY KEY,name TEXT UNIQUE); INSERT OR IGNORE INTO communities VALUES ('demo','示例社区');",
 )
 const communities = () => sql('SELECT * FROM communities ORDER BY rowid').all()
-const eventTags = () =>
+const eventTags = (slug = '') =>
   sql(
-    "SELECT DISTINCT t.value tag FROM events e,json_each(e.content,'$.tags') t WHERE e.deleted=0 ORDER BY e.rowid DESC LIMIT 100",
+    "SELECT DISTINCT t.value tag FROM events e,json_each(e.content,'$.tags') t WHERE e.deleted=0 AND (?='' OR json_extract(e.content,'$.community')=?) ORDER BY e.rowid DESC LIMIT 100",
   )
-    .all()
+    .all(slug, slug)
     .map((x) => x.tag)
 const limits = new Map()
 setInterval(() => {
@@ -147,10 +148,12 @@ function event(r) {
     roster = JSON.parse(r.roster || '[]')
   const anonymous = online.filter((n) => n === null).length
   const participants = uniqueNames([...roster, ...online.filter(Boolean)])
+  const content = JSON.parse(r.content)
   return {
     id: r.id,
     version: r.version,
-    ...JSON.parse(r.content),
+    ...content,
+    ...(sync.bound(r.id, content.community) ? { syncBound: true } : {}),
     participants,
     peopleVersion: createHmac('sha256', salt)
       .update(JSON.stringify([online, roster, r.rosterRevision]))
@@ -231,6 +234,11 @@ function removePeople(e, body) {
 function update(e, body, method) {
   check(e.version === body.version, '活动已经被其他人更新，请刷新后重试', 409)
   const fresh = method === 'PUT' ? clean(body) : null
+  check(
+    !fresh || fresh.community === e.community || !e.syncBound,
+    '已同步的活动不能直接更换社区，请在目标社区新建活动。',
+    409,
+  )
   db.exec('BEGIN IMMEDIATE')
   try {
     if (fresh) removePeople(e, body)
@@ -247,7 +255,7 @@ function update(e, body, method) {
       ).run(fresh.day, JSON.stringify(fresh), e.id)
     else
       sql('UPDATE events SET deleted=1, version=version+1 WHERE id=?').run(e.id)
-    sql('DELETE FROM covers WHERE event=?').run(e.id)
+    if (fresh) sql('DELETE FROM covers WHERE event=?').run(e.id)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -256,6 +264,7 @@ function update(e, body, method) {
 }
 const engagement = engagementService({ db, sql, check, limit, publicName })
 const migration = transfer({
+  store: () => sync.store,
   sql,
   db,
   clean,
@@ -266,6 +275,17 @@ const migration = transfer({
   engagement,
   imageType,
   validDay,
+})
+const sync = calendarSync({
+  db,
+  sql,
+  clean,
+  roster,
+  publicName,
+  transaction,
+  replaceRoster,
+  engagement,
+  communities,
 })
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -292,7 +312,10 @@ http
     }
     try {
       const u = new URL(req.url, 'http://localhost'),
-        path = u.pathname,
+        path = u.pathname.replace(
+          /^\/api\/events\/([a-f0-9-]{36})(?=\/|$)/,
+          (_, id) => '/api/events/' + sync.store.resolve(id),
+        ),
         m = req.method
       if (!path.startsWith('/api/')) {
         const file = join(
@@ -331,6 +354,15 @@ http
       const ip = createHmac('sha256', salt).update(raw).digest('hex')
       const visitor = registrationKey(browserId(req))
       limit('all' + ip, 900)
+      if (path === '/api/sync') return await sync.handle(req, res)
+      if (path === '/api/sync/status' && m === 'GET') return send(sync.status())
+      if (path === '/api/sync/locations' && m === 'GET')
+        return send(
+          sync.locations(
+            u.searchParams.get('community'),
+            u.searchParams.get('event'),
+          ),
+        )
       let body
       if (m !== 'GET') {
         check(
@@ -365,9 +397,57 @@ http
         }
         body = await bodyOf(req)
       }
+      if (path === '/api/trash' && m === 'GET')
+        return send(sync.store.trash(u.searchParams.get('community') || ''))
+      if (path === '/api/trash/restore' && m === 'POST') {
+        check(typeof body.id === 'string' && Number.isInteger(body.version))
+        check(
+          sync.store.restore(body.id, body.version),
+          '活动已恢复、已过期或已更新，请重新查看回收站。',
+          409,
+        )
+        return send(find(body.id, visitor))
+      }
       if (path === '/api/providers/test' && m === 'POST') {
         limit('image' + ip, 8)
         return send(await images.test(ip, body))
+      }
+      if (path.startsWith('/api/sync/')) {
+        const action = path.slice('/api/sync/'.length)
+        if (!secure)
+          return send(
+            { error: '请部署到独立的 HTTPS 域名后连接其他站点。' },
+            undefined,
+            400,
+          )
+        if (['connect', 'inspect', 'handshake'].includes(action))
+          limit('pair:' + ip, 30)
+        if (
+          ['inspect', 'connect', 'approve', 'remove', 'scope'].includes(action)
+        )
+          check(
+            m === 'POST' &&
+              req.headers.origin === 'https://' + req.headers.host,
+            '请从本站打开数据管理。',
+            403,
+          )
+        const auth = req.headers.authorization || ''
+        try {
+          return send(
+            await sync.route({
+              action,
+              method: m,
+              origin: 'https://' + req.headers.host,
+              query: Object.fromEntries(u.searchParams),
+              body,
+              token: auth.startsWith('Bearer ') ? auth.slice(7) : undefined,
+            }),
+          )
+        } catch (err) {
+          if (err.status >= 300 && err.status < 400)
+            return send({ error: '请使用对方日历的最终网址。' }, undefined, 502)
+          throw err
+        }
       }
       if (
         ['/api/analyze', '/api/analysis-providers/test'].includes(path) &&
@@ -474,15 +554,16 @@ http
             to >= from &&
             Date.parse(to) - Date.parse(from) <= 45 * 86400000,
         )
+        const community = u.searchParams.get('community') || ''
         const events = sql(
           select +
-            " AND day BETWEEN ? AND ? ORDER BY day,json_extract(content,'$.start'),e.rowid",
+            " AND day BETWEEN ? AND ? AND (?='' OR json_extract(e.content,'$.community')=?) ORDER BY day,json_extract(content,'$.start'),e.rowid",
         )
-          .all(visitor, from, to)
+          .all(visitor, from, to, community, community)
           .map(event)
         return send({
           events,
-          tags: eventTags(),
+          tags: eventTags(community),
           ready: images.ready(),
           communities: communities(),
         })
@@ -551,10 +632,14 @@ http
   .on('error', (error) => {
     if (error.code !== 'EADDRINUSE') throw error
     console.error(
-      '端口 ' + error.port + ' 已被占用，请关闭已运行的实例或设置其他 PORT。详见 README。',
+      '端口 ' +
+        error.port +
+        ' 已被占用，请关闭已运行的实例或设置其他 PORT。详见 README。',
     )
     process.exit(1)
   })
   .listen(Number(env.PORT || 3487), '127.0.0.1', function () {
-    console.log('活动日历已启动，本机访问 http://127.0.0.1:' + this.address().port + '/')
+    console.log(
+      '活动日历已启动，本机访问 http://127.0.0.1:' + this.address().port + '/',
+    )
   })

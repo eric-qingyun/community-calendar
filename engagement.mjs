@@ -191,5 +191,5 @@ export function engagementService({ db, sql, check, limit, publicName }) {
     } else check(false, '请求无效', 405)
     return read(event, visitor, null)
   }
-  return { initialLinks, handle }
+  return { initialLinks, handle, material }
 }
