@@ -124,7 +124,7 @@ function DialogForm({ mode, row, submit, busy, error }) {
           <div className="entryText">
             {link ? row.title || row.url : row.text}
           </div>
-          {link && <p>只移除本站的链接，原文件不会被删除。</p>}
+          {link && <p>已连接的站点也会移除这条链接，原文件不受影响。</p>}
         </>
       ) : link ? (
         <>

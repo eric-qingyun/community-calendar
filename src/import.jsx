@@ -28,15 +28,17 @@ export function Participation({ item, signup, busy, submit }) {
   const oldKeys = new Set((item.roster || []).map(nameKey))
   const newKeys = new Set(people.map(nameKey))
   const added = people.filter((n) => !oldKeys.has(nameKey(n))).length
-  const removed = (item.roster || []).filter(
-    (n) => !newKeys.has(nameKey(n)),
-  ).length
+  const missing = (item.roster || []).filter((n) => !newKeys.has(nameKey(n)))
+  const removed = missing.length
+  const [checked, confirm] = useState(false)
+  const review =
+    relay.review || removed >= 3 || (removed > 0 && removed === oldKeys.size)
   const canUpdate = relay.names.length > 0 && added + removed > 0
   return (
     <form
       onSubmit={(ev) => {
         ev.preventDefault()
-        if (!busy && (signup ? name.trim() : canUpdate))
+        if (!busy && (signup ? name.trim() : canUpdate && (!review || checked)))
           submit(
             signup ? 'vote' : 'roster',
             signup
@@ -71,7 +73,10 @@ export function Participation({ item, signup, busy, submit }) {
               rows={5}
               value={source}
               disabled={busy}
-              onChange={(ev) => setSource(ev.target.value)}
+              onChange={(ev) => {
+                setSource(ev.target.value)
+                confirm(false)
+              }}
               placeholder="粘贴完整接龙，自动提取编号名单"
             />
           </label>
@@ -88,13 +93,36 @@ export function Participation({ item, signup, busy, submit }) {
               </div>
             ) : (
               <p role="alert" className="error">
-                未识别到名单，请检查接龙是否从「1. 姓名」开始。
+                {relay.warning ||
+                  '未识别到名单，请检查接龙是否从「1. 姓名」开始。'}
               </p>
             ))}
           <p>
             请确认参与人同意公开姓名，并在原文中删去联系方式和备注。更新接龙不影响网页报名。
           </p>
-          <button className="primary" disabled={busy || !canUpdate}>
+          {canUpdate && review && (
+            <div className="relayCheck">
+              {relay.review && (
+                <p>
+                  请核对编号与备注。识别到的参与人有{' '}
+                  {people.join('、') || '0 人'}。
+                </p>
+              )}
+              {!!removed && <p>将从接龙中移除 {missing.join('、')}</p>}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(ev) => confirm(ev.target.checked)}
+                />
+                我已核对本次变更
+              </label>
+            </div>
+          )}
+          <button
+            className="primary"
+            disabled={busy || !canUpdate || (review && !checked)}
+          >
             确认更新
           </button>
         </>
@@ -113,13 +141,21 @@ export function ImportForm({
 }) {
   const [error, setError] = useState(''),
     [loading, setLoading] = useState(false)
-  const local = React.useMemo(() => splitRelay(raw), [raw])
+  const [asAgenda, setAgenda] = useState(false)
+  const local = React.useMemo(
+    () =>
+      asAgenda
+        ? { text: raw.trim(), names: [], host: '', review: true }
+        : splitRelay(raw),
+    [raw, asAgenda],
+  )
   const active = useRef(null),
     pasted = useRef(false)
   useEffect(() => () => active.current?.abort(), [])
-  async function analyze(value) {
+  async function analyze(value, auto = false) {
     if (active.current || !community) return
-    const relay = value === raw ? local : splitRelay(value)
+    const relay = auto ? splitRelay(value) : local
+    if (relay.warning || (auto && relay.review)) return
     const { host, text } = relay
     if (!text || text.length > 4000)
       return setError('请粘贴含活动正文的文案，名单以外最多 4000 字。')
@@ -200,6 +236,7 @@ export function ImportForm({
           }}
           onChange={(ev) => {
             const value = ev.target.value
+            setAgenda(false)
             setRaw(value)
             setError('')
             if (
@@ -207,11 +244,37 @@ export function ImportForm({
                 ev.nativeEvent.inputType === 'insertFromPaste') &&
               value.trim()
             )
-              analyze(value)
+              analyze(value, true)
             pasted.current = false
           }}
         />
       </label>
+      {local.warning && (
+        <p className="error" role="alert">
+          {local.warning}
+        </p>
+      )}
+      {(local.review || local.warning) && (
+        <div className="relayCheck">
+          <strong>请核对要交给 AI 的正文</strong>
+          <p>
+            {local.warning
+              ? '已暂停分析，请调整原文或确认全文不含名单。'
+              : local.text || '请补充活动正文'}
+          </p>
+          {local.names.length > 0 && (
+            <p>已分离的姓名：{local.names.join('、')}</p>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={asAgenda}
+              onChange={(ev) => setAgenda(ev.target.checked)}
+            />
+            全文都是活动介绍和议程，不含名单
+          </label>
+        </div>
+      )}
       {local.host && (
         <p className="relaySummary" role="status">
           发起人 · {local.host}　参与人 · {relayParticipants(local).length} 人
@@ -247,7 +310,7 @@ export function ImportForm({
       )}
       <button
         className="primary"
-        disabled={!community || !raw.trim() || loading}
+        disabled={!community || !raw.trim() || !!local.warning || loading}
       >
         <Sparkles />
         {loading ? '正在分析…' : '分析并填入表单'}

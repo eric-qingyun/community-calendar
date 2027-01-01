@@ -69,7 +69,6 @@ const defaults = [
   '游戏',
   '音乐',
 ]
-const slug = location.pathname.split('/')[1]
 const communityName = (all, id) =>
   id ? all.find((c) => c.slug === id)?.name || id : '全部社区'
 function Modal({ title, close, children }) {
@@ -136,10 +135,9 @@ function Feed({ children, jump, onPositioned }) {
     </div>
   )
 }
-const params = new URLSearchParams(location.search)
-const sharedDate = params.get('date')
 function initialView() {
-  const view = params.get('view')
+  const view = new URLSearchParams(location.search).get('view')
+  if (view === 'feed') return '信息流'
   if (view === 'ranking' || history.state?.ranking) return '排行榜'
   if (view === 'month') return '月'
   if (view === 'week') return '周'
@@ -157,6 +155,7 @@ function initialView() {
   return phone ? '日' : '月'
 }
 function initialDay() {
+  const sharedDate = new URLSearchParams(location.search).get('date')
   if (
     /^20\d{2}-\d{2}-\d{2}$/.test(sharedDate) &&
     Number.isFinite(+date(sharedDate)) &&
@@ -251,6 +250,7 @@ function scrollToDay(el, day) {
   el.scrollLeft = left
 }
 function App() {
+  const slug = location.pathname.split('/')[1]
   const [now, setNow] = state(today),
     [focus, setFocus] = state(initialDay),
     [view, setView] = state(initialView),
@@ -323,7 +323,11 @@ function App() {
     open(m)
     pop('')
   }
+  const navigation = useRef(null)
+  const [missingPage, setMissingPage] = state('')
   function detail(e) {
+    navigation.current?.abort()
+    setMissingPage('')
     if (
       calendar.current &&
       (daily || calendar.current.scrollWidth > calendar.current.clientWidth)
@@ -343,7 +347,7 @@ function App() {
         history.replaceState(history.state, '', link(e))
       else {
         history.replaceState(
-          { scroll: window.scrollY, rankFocus: rankedView ? focus : null },
+          { scroll: window.scrollY, focus, view },
           '',
           location.href,
         )
@@ -377,21 +381,35 @@ function App() {
   function switchView(v) {
     if (v === '信息流') jumpToToday()
     else setFeedTarget(null)
-    if (v === '排行榜' || rankedView) {
-      const url = new URL(location.href)
-      const type = { 排行榜: 'ranking', 月: 'month', 周: 'week', 日: 'day' }[v]
-      if (type) url.searchParams.set('view', type)
-      else url.searchParams.delete('view')
-      history.replaceState({ ...history.state, rankFocus: null }, '', url)
-      setRankPage(1)
-    }
+    if (v === '排行榜' || rankedView) setRankPage(1)
     setView(v)
   }
+  const initialCalendar = useRef(true)
+  React.useLayoutEffect(() => {
+    if (page) return
+    const url = new URL(location.href)
+    const firstVisit = initialCalendar.current
+    initialCalendar.current = false
+    if (
+      firstVisit &&
+      !url.searchParams.has('view') &&
+      !url.searchParams.has('date')
+    )
+      return
+    url.searchParams.set(
+      'view',
+      { 排行榜: 'ranking', 月: 'month', 周: 'week', 日: 'day', 信息流: 'feed' }[
+        view
+      ],
+    )
+    if (rankedView) url.searchParams.delete('date')
+    else url.searchParams.set('date', focus)
+    history.replaceState({ ...history.state, view, focus }, '', url)
+  }, [view, focus, page])
   const phase = useEventPhase(page ? item : null)
   const ended = phase === 'ended'
   const basePath = useRef(page ? '/' + slug : location.pathname)
-  if (!page)
-    basePath.current = location.pathname + (rankedView ? '?view=ranking' : '')
+  if (!page) basePath.current = location.pathname + location.search
 
   React.useLayoutEffect(() => {
     const el = calendar.current
@@ -422,7 +440,7 @@ function App() {
 
   function close() {
     if (modal === '编辑活动') setItem(beforeEdit.current)
-    show(page ? '活动详情' : '')
+    show(page ? (missingPage ? '找不到活动' : '活动详情') : '')
   }
   async function run(fn) {
     if (busy) return
@@ -450,17 +468,30 @@ function App() {
       if (!document.hidden) reload((r) => r + 1)
     }, 60000)
     function navigate() {
+      navigation.current?.abort()
+      const controller = new AbortController()
+      navigation.current = controller
+      setMissingPage('')
       const id = location.pathname.split('/event/')[1]?.split('/')[0]
       if (!id) {
         show('')
-        if (history.state?.rankFocus) setFocus(history.state.rankFocus)
+        setFocus(history.state?.focus || initialDay())
+        setView(history.state?.view || initialView())
+        setFeedTarget(null)
+        if (history.state?.scroll != null) reload((x) => x + 1)
         const y = history.state?.scroll || 0
         requestAnimationFrame(() => window.scrollTo(0, y))
         return
       }
       if (id)
-        api('events/' + encodeURIComponent(id))
+        api(
+          'events/' + encodeURIComponent(id),
+          'GET',
+          undefined,
+          controller.signal,
+        )
           .then((e) => {
+            if (controller.signal.aborted) return
             if (location.pathname.split('/')[1] !== e.community)
               location.replace(link(e))
             else {
@@ -469,6 +500,9 @@ function App() {
             }
           })
           .catch((e) => {
+            if (controller.signal.aborted) return
+            setMissingPage(e.message)
+            setItem(null)
             show('找不到活动')
             err(e.message)
           })
@@ -481,6 +515,7 @@ function App() {
     document.addEventListener('visibilitychange', resume)
     window.addEventListener('popstate', navigate)
     return () => {
+      navigation.current?.abort()
       window.removeEventListener('popstate', navigate)
       clearInterval(tick)
       window.removeEventListener('pageshow', resume)
@@ -523,7 +558,7 @@ function App() {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [from, to, rev, rankPath])
+  }, [from, to, rev, rankPath, slug])
   effect(() => {
     if (!page || !item?.id || modal !== '活动详情' || busy) return
     const controller = new AbortController()
@@ -537,6 +572,10 @@ function App() {
       .catch((e) => {
         if (controller.signal.aborted) return
         if (e.status === 404) {
+          setMissingPage(
+            '活动已删除或不存在。最近删除的活动可在「数据管理 → 回收站」中恢复。',
+          )
+          setItem(null)
           show('找不到活动')
           err(
             '活动已删除或不存在。最近删除的活动可在「数据管理 → 回收站」中恢复。',
@@ -550,7 +589,7 @@ function App() {
       (page && item
         ? item.title
         : name(slug) + (rankedView ? ' · 活动排行榜' : '')) + ' · 活动日历'
-  }, [all, page, item, rankedView])
+  }, [all, page, item, rankedView, slug])
   function create(day = rankedView ? today() : focus, p = 1) {
     setItem({
       community: slug || 'demo',
@@ -696,7 +735,9 @@ function App() {
                   href={'/' + c.slug + (rankedView ? '?view=ranking' : '')}
                 >
                   {c.name}
-                  {slug === c.slug && <Check size={16} />}
+                  {(page && item ? item.community : slug) === c.slug && (
+                    <Check size={16} />
+                  )}
                 </a>
               ))}
               <button className="line" onClick={() => show('添加社区')}>
@@ -719,7 +760,7 @@ function App() {
             <Settings2 />
             <span>API</span>
           </button>
-          {!page && (
+          {!page && (!slug || all.some((c) => c.slug === slug)) && (
             <button className="primary" onClick={() => create()}>
               <Plus />
               添加活动
@@ -1141,8 +1182,8 @@ function App() {
             <ArrowLeft />
             返回{rankedView ? '排行榜' : view === '信息流' ? '信息流' : '日历'}
           </button>
-          {modal === '找不到活动' ? (
-            <h2>{error}</h2>
+          {missingPage ? (
+            <h2>{missingPage}</h2>
           ) : item ? (
             <article key={item.id}>
               <div className="pattern" />
@@ -1406,7 +1447,9 @@ function Editor({
   const [tag, setTag] = state('')
   const [ai, setAi] = state(!e.id),
     [raw, setRaw] = state(''),
-    [selectedCommunity, setSelectedCommunity] = state(!!slug),
+    [selectedCommunity, setSelectedCommunity] = state(
+      !!location.pathname.split('/')[1],
+    ),
     [draft, setDraft] = state(null)
   const bar = useRef()
   const [openedDay] = state(today)

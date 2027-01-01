@@ -1864,7 +1864,7 @@ select {
   overscroll-behavior-x: contain;
   scroll-padding-left: var(--rail);
   --rail: 72px;
-  --hour: 96px;
+  --hour: 132px;
   scrollbar-width: thin;
   height: clamp(350px, 67vh, 820px);
   height: clamp(350px, 67dvh, 820px);
@@ -1893,7 +1893,7 @@ select {
   grid-template-columns: var(--rail) minmax(0, 1fr);
   grid-template-rows: repeat(24, var(--hour));
   height: calc(24 * var(--hour));
-  min-width: calc(var(--rail) + var(--lanes) * 174px);
+  min-width: calc(var(--rail) + var(--lanes) * 238px);
   isolation: isolate;
 }
 .dayTimeline::before {
@@ -2019,12 +2019,12 @@ select {
 }
 .daySlot .event:not(.full) {
   container: activity / size;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-auto-rows: max-content;
+  align-content: start;
   align-items: center;
-  gap: 3px 12px;
+  gap: 3px 4px;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -2075,34 +2075,117 @@ select {
 .daySlot .eventHost {
   max-width: 100%;
 }
-@container activity (height < 64px) {
-  .daySlot .event > span {
+.daySlot .event .attendance {
+  grid-area: 1/2;
+  flex-wrap: nowrap;
+}
+.daySlot .event time {
+  grid-area: 1/1;
+  white-space: nowrap;
+}
+.daySlot .event b,
+.daySlot .event > span:not(.attendance) {
+  grid-column: 1/-1;
+}
+.daySlot .event b {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 18px;
+}
+.daySlot .event > span:not(.attendance),
+.daySlot .eventHost span,
+.daySlot .eventPlace span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 16px;
+}
+@container activity (width < 222px) {
+  .daySlot .event .signedUp {
     display: none;
   }
 }
-@container activity (height < 38px) {
-  .daySlot .event > * {
-    position: relative;
-    z-index: 2;
-  }
-  .daySlot .event time {
-    display: none;
-  }
-  .daySlot .event b {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-@container activity (height < 16px) {
-  .daySlot .event b {
+@container activity (height < 142px) {
+  .daySlot .event > span:not(.attendance, .eventHost, .eventPlace) {
     display: none;
   }
 }
-@container activity (width < 300px) {
+@container activity (height < 116px) {
+  .daySlot .event > span:not(.attendance) {
+    display: none;
+  }
+}
+@container activity (height < 80px) {
   .daySlot .event b {
+    -webkit-line-clamp: 2;
     font-size: 14px;
   }
+}
+@container activity (height < 58px) {
+  .daySlot .event b {
+    -webkit-line-clamp: 1;
+  }
+}
+@container activity (height < 40px) {
+  .daySlot .event time,
+  .daySlot .event .attendance {
+    display: none;
+  }
+  .daySlot .event b {
+    grid-row: 1;
+    font-size: 13px;
+  }
+}
+@container activity (height < 18px) {
+  .daySlot .event b {
+    display: none;
+  }
+}
+.dayList {
+  border-bottom: 1px solid var(--ink);
+}
+.dayList summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 10px 14px;
+  color: var(--blue);
+}
+.dayList > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+.dayList .event {
+  margin: 0;
+  align-content: start;
+}
+.relayCheck {
+  background: #fff2c0;
+  border-left: 4px solid var(--yellow);
+  padding: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.relayCheck p {
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.relayCheck label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.relayCheck input[type='checkbox'] {
+  margin: 0;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 @media (max-width: 760px) {
   .dayStrip button {
@@ -2121,9 +2204,11 @@ select {
     font-size: 12px;
   }
   .dayTimeline {
-    min-width: calc(var(--rail) + var(--lanes) * 152px);
+    min-width: calc(
+      var(--rail) + var(--lanes) * min(238px, 100cqw - var(--rail))
+    );
   }
-  .daySlot .event:not(.full) {
+  .daySlot:not(.tiny, .short) .event:not(.full) {
     padding: 5px 6px;
     gap: 2px 7px;
     font-size: 15px;

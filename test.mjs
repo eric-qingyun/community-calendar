@@ -519,7 +519,8 @@ test('activity links, one score per browser, comment ownership and pagination', 
     (await send('feedback?before=' + page.next)).comments[0].text,
     '0',
   )
-  const b = await call('events', 'POST', event)
+  await call('events', 'POST', event, 409)
+  const b = await call('events', 'POST', { ...event, title: '另一场' })
   assert.deepEqual(await call('events/' + b.id + '/feedback'), {
     links: [],
     rating: { count: 0, average: null, mine: null },
@@ -1257,7 +1258,77 @@ test('public transfer previews, rolls back errors, preserves records and skips e
   assert.equal((await send('import', data)).conflict, 1)
   assert.equal((await b.call(path)).title, e.title)
 })
-test('接龙识别不吞掉名单后的通知，不把分享提纲当名单',()=>{
-  assert.deepEqual(splitRelay('#接龙\n明晚七点分享会\n1. 嘉宾介绍\n2. 圆桌问答').names,[])
-  assert.deepEqual(splitRelay('#接龙\n读书会\n1 小甲\n2 小乙\n\n补充：请带一本书'),{text:'读书会\n补充：请带一本书',names:['小甲','小乙'],host:'小甲'})
+test('接龙识别不吞掉名单后的通知，不把分享提纲当名单', () => {
+  assert.deepEqual(
+    splitRelay('#接龙\n明晚七点分享会\n1. 嘉宾介绍\n2. 圆桌问答').names,
+    [],
+  )
+  assert.deepEqual(
+    splitRelay('#接龙\n读书会\n1 小甲\n2 小乙\n\n补充：请带一本书'),
+    { text: '读书会\n补充：请带一本书', names: ['小甲', '小乙'], host: '小甲' },
+  )
+})
+
+test('接龙分离跨行备注，缺号不允许覆盖名单，议程不变成姓名', () => {
+  const r = splitRelay(
+    '#接龙\n读书会\n1. 小齐\n2. 小东\n我会带书\n3. 小西\n4. 小南',
+  )
+  assert.deepEqual(r.names, ['小齐', '小东', '小西', '小南'])
+  assert.equal(r.text, '读书会')
+  assert.equal(r.review, true)
+  assert.ok(splitRelay('1. 甲\n3. 乙').warning)
+  assert.equal(
+    splitRelay('#接龙\n读书会\n1. 甲\n2. 乙 可以带朋友吗？').text,
+    '读书会',
+  )
+  assert.deepEqual(
+    splitRelay('读书分享会 19:00\n1. 认识作者\n2. 精读章节\n3. 讨论感想').names,
+    [],
+  )
+  assert.ok(splitRelay('活动\n1. 甲\n2. 乙\n1. 自带水杯\n2. 凭票入场').warning)
+})
+test('重复活动在新增或编辑时提示，排行榜的标签限定当前社区', async (t) => {
+  const { call, event } = await setup(t)
+  await call('events', 'POST', event)
+  await call('events', 'POST', { ...event, host: '甲' }, 409)
+  const other = await call('events', 'POST', { ...event, location: '二楼' })
+  await call('events/' + other.id, 'PUT', { ...other, location: '' }, 409)
+  await call('communities', 'POST', { slug: 'other', name: '另一个社区' })
+  await call('events', 'POST', { ...event, community: 'other', tags: ['独有'] })
+  assert.deepEqual(
+    (await call('ranking?community=' + event.community)).tags,
+    event.tags,
+  )
+})
+test('跨站累积超过 50 条资料可以迁移，同包的历史重名活动保留，导出前检查数量', async (t) => {
+  const { call, event, dir } = await setup(t)
+  const b = await setup(t)
+  const e = await call('events', 'POST', event)
+  const db = new DatabaseSync(join(dir, 'events.db'))
+  try {
+    const stmt = db.prepare(
+      "INSERT INTO event_links(event,title,url) VALUES(?,'记录',?)",
+    )
+    for (let i = 0; i < 52; i++) stmt.run(e.id, 'https://example.org/' + i)
+    db.prepare(
+      'INSERT INTO events(id,day,version,content) SELECT ?,day,version,content FROM events WHERE id=?',
+    ).run('f86c3d9a-aaaa-4444-bbbb-111112222233', e.id)
+    const pack = await call('transfer', 'POST', { action: 'export', slug: '' })
+    const stats = await b.call('transfer', 'POST', {
+      action: 'import',
+      data: pack,
+    })
+    assert.equal(stats.added, 2)
+    assert.equal(stats.similar, 1)
+    assert.equal(
+      (await b.call('events/' + e.id + '/feedback')).links.length,
+      52,
+    )
+    db.exec(
+      "WITH RECURSIVE s(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM s WHERE i<500) INSERT INTO communities SELECT 'c'||i,'社区'||i FROM s",
+    )
+    await call('transfer', 'POST', { action: 'export', slug: '' }, 400)
+  } finally {
+    db.close()
+  }
 })

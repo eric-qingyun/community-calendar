@@ -42,6 +42,8 @@ export function transfer({
       cover: img ? Buffer.from(img.image).toString('base64') : '',
     }
   }
+  const countRecords = (e) =>
+    e.votes.length + e.comments.length + e.ratings.length + e.roster.length
   function download(p) {
     const { slug, from, to, people, art } = p
     check(
@@ -55,17 +57,25 @@ export function transfer({
       slug,
     )
     check(communities.length, '社区不存在')
+    check(communities.length <= 500, '社区超过 500 个，请选择单个社区分批导出')
+    let total = 0
     const events = []
     let size = 0
     for (const row of sql(
       "SELECT id,content FROM events WHERE deleted=0 AND day BETWEEN ? AND ? AND (?='' OR json_extract(content,'$.community')=?) ORDER BY day,json_extract(content,'$.start')",
     ).iterate(from || '2000-01-01', to || '2099-12-31', slug, slug)) {
+      check(events.length < 5000, '活动超过 5000 场，请按日期分批导出')
       const item = {
         id: row.id,
         origin: store().metadata(row.id, people),
         ...clean(JSON.parse(row.content)),
         ...record(row.id, people, art),
       }
+      total += countRecords(item)
+      check(
+        total <= 50000,
+        '名单与互动记录超过 50000 条，请缩小范围或取消勾选名单',
+      )
       size += Buffer.byteLength(JSON.stringify(item))
       check(size < 30 * 1024 * 1024, '数据超过 30 MB，请缩小日期范围或取消配图')
       events.push(item)
@@ -80,6 +90,17 @@ export function transfer({
   }
   function upload(data, commit) {
     const counts = { added: 0, duplicate: 0, conflict: 0, communities: 0 }
+    function conflict(item, reason) {
+      counts.conflict++
+      counts.conflicts ??= []
+      counts.conflicts.push({
+        title: item.title,
+        day: item.day,
+        start: item.start,
+        community: item.community,
+        reason,
+      })
+    }
     db.exec('BEGIN IMMEDIATE')
     try {
       check(
@@ -94,6 +115,7 @@ export function transfer({
       )
       let total = 0
       const allowed = new Set()
+      const addedHere = new Set()
       for (const { slug, name } of data.communities) {
         check(
           typeof slug === 'string' &&
@@ -134,7 +156,7 @@ export function transfer({
             "SELECT 1 FROM sync_parts WHERE event=? AND kind='event' AND data IS NULL",
           ).get(id)
         ) {
-          counts.conflict++
+          conflict(item, '原编号已合并或已删除')
           continue
         }
         const prev = sql('SELECT content,deleted FROM events WHERE id=?').get(
@@ -148,22 +170,13 @@ export function transfer({
             Object.entries(record(id, data.people, data.art)).every(
               ([k, v]) => JSON.stringify(v) === JSON.stringify(e[k]),
             )
-          counts[same ? 'duplicate' : 'conflict']++
+          if (same) counts.duplicate++
+          else conflict(item, '相同编号的活动已变更或删除')
           continue
         }
-        if (
-          sql(
-            "SELECT 1 FROM events WHERE deleted=0 AND day=? AND json_extract(content,'$.community')=? AND json_extract(content,'$.title')=? AND json_extract(content,'$.start')=? AND json_extract(content,'$.end')=? AND json_extract(content,'$.location')=?",
-          ).get(
-            item.day,
-            item.community,
-            item.title,
-            item.start,
-            item.end,
-            item.location,
-          )
-        ) {
-          counts.conflict++
+        const similar = store().match(item)
+        if (similar && !addedHere.has(similar)) {
+          conflict(item, '已有同名、同时间、同地点的活动')
           continue
         }
         sql('INSERT INTO events(id,day,version,content) VALUES (?,?,1,?)').run(
@@ -171,15 +184,11 @@ export function transfer({
           item.day,
           JSON.stringify(item),
         )
-        engagement.initialLinks(id, e.links)
+        engagement.importLinks(id, e.links ?? [])
         if (e.roster?.length || !e.origin || e.origin.roster?.length)
           replaceRoster(id, roster(e.roster))
         check([e.votes, e.comments, e.ratings].every(Array.isArray))
-        total +=
-          e.votes.length +
-          e.comments.length +
-          e.ratings.length +
-          e.roster.length
+        total += countRecords(e)
         check(total <= 50000, '报名、评分和评论数量过多，请分批导入')
         for (const name of e.votes) {
           const v = randomUUID()
@@ -227,6 +236,8 @@ export function transfer({
           ).run(id, img)
         }
         store().seed(id, e.origin)
+        addedHere.add(id)
+        if (similar) counts.similar = (counts.similar || 0) + 1
         counts.added++
       }
       db.exec(commit ? 'COMMIT' : 'ROLLBACK')

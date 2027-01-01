@@ -231,6 +231,14 @@ function removePeople(e, body) {
     e.roster.filter((n) => !keys.has(nameKey(n))),
   )
 }
+function checkDuplicate(item, ownId) {
+  const other = sync.store.match(item, ownId)
+  check(
+    !other,
+    '这个社区已有同名、同时间、同地点的活动，请查看已有活动或调整名称、时间或地点。',
+    409,
+  )
+}
 function update(e, body, method) {
   check(e.version === body.version, '活动已经被其他人更新，请刷新后重试', 409)
   const fresh = method === 'PUT' ? clean(body) : null
@@ -241,7 +249,10 @@ function update(e, body, method) {
   )
   db.exec('BEGIN IMMEDIATE')
   try {
-    if (fresh) removePeople(e, body)
+    if (fresh) {
+      checkDuplicate(fresh, e.id)
+      removePeople(e, body)
+    }
     if (fresh && JSON.stringify(fresh) === JSON.stringify(clean(e))) {
       db.exec('COMMIT')
       return
@@ -501,7 +512,7 @@ http
       if (path === '/api/ranking' && m === 'GET') {
         return send({
           ...ranking(sql, check, u.searchParams),
-          tags: eventTags(),
+          tags: eventTags(u.searchParams.get('community') || ''),
           communities: communities(),
           ready: images.ready(),
         })
@@ -572,6 +583,7 @@ http
         limit('new' + ip, 12)
         const item = clean(body),
           key = randomUUID()
+        checkDuplicate(item)
         const names = roster(body.roster ?? [])
         transaction(() => {
           sql(

@@ -82,6 +82,21 @@ export function engagementService({ db, sql, check, limit, publicName }) {
     )
     for (const link of links) saveLink(event, link)
   }
+  // A synchronized event can exceed the manual 50-link input limit.
+  function importLinks(event, links) {
+    check(Array.isArray(links), '请检查资料链接')
+    const urls = new Set()
+    for (const raw of links) {
+      const { title, url, canonical } = material(raw)
+      check(!urls.has(canonical), '迁移包中的资料链接重复')
+      urls.add(canonical)
+      sql('INSERT INTO event_links(event,title,url) VALUES(?,?,?)').run(
+        event,
+        title,
+        url,
+      )
+    }
+  }
   function read(event, visitor, cursor) {
     const before = cursor === null ? Number.MAX_SAFE_INTEGER : Number(cursor)
     check(Number.isSafeInteger(before) && before > 0, '分页参数错误')
@@ -94,9 +109,23 @@ export function engagementService({ db, sql, check, limit, publicName }) {
     const total = sql(
       'SELECT count(*) AS n FROM event_comments WHERE event=?',
     ).get(event).n
-    const page = sql(
-      'SELECT id,name,text,stamp,version,visitor=? AS mine FROM event_comments WHERE event=? AND id<? ORDER BY id DESC LIMIT 21',
-    ).all(visitor, event, before)
+    const boundary =
+      cursor === null
+        ? null
+        : sql(
+            'SELECT stamp,name,text FROM event_comments WHERE event=? AND id=?',
+          ).get(event, before)
+    check(cursor === null || boundary, '评论已更新，请刷新页面再试', 409)
+    const page =
+      sql(`SELECT id,name,text,stamp,version,visitor=? AS mine FROM event_comments WHERE event=?
+      AND (stamp,name,text,id)<(?,?,?,?) ORDER BY stamp DESC,name DESC,text DESC,id DESC LIMIT 21`).all(
+        visitor,
+        event,
+        boundary?.stamp ?? Number.MAX_SAFE_INTEGER,
+        boundary?.name ?? '',
+        boundary?.text ?? '',
+        before,
+      )
     const comments = page.slice(0, 20).map((c) => ({ ...c, mine: !!c.mine }))
     return {
       links,
@@ -191,5 +220,5 @@ export function engagementService({ db, sql, check, limit, publicName }) {
     } else check(false, '请求无效', 405)
     return read(event, visitor, null)
   }
-  return { initialLinks, handle, material }
+  return { importLinks, initialLinks, handle, material }
 }

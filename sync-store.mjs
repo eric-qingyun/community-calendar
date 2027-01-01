@@ -34,6 +34,7 @@ export function syncStore({
   enabled,
 }) {
   db.exec(`
+    CREATE INDEX IF NOT EXISTS active_events_day ON events(day) WHERE deleted=0;
     CREATE TABLE IF NOT EXISTS sync_edits(event TEXT,kind TEXT,ref TEXT,stamp INTEGER,PRIMARY KEY(event,kind,ref));
     CREATE TABLE IF NOT EXISTS sync_fields(event TEXT,field TEXT,stamp INTEGER,source TEXT,PRIMARY KEY(event,field));
     CREATE TABLE IF NOT EXISTS sync_life(event TEXT PRIMARY KEY,deletedAt INTEGER,stamp INTEGER,source TEXT);
@@ -305,41 +306,57 @@ export function syncStore({
       throw e
     }
   }
+  // The tombstone records the deletion, not the day a replica woke up.
+  function purge(id, community) {
+    for (const table of [
+      'event_links',
+      'event_comments',
+      'event_ratings',
+      'vote_names',
+      'votes',
+      'rosters',
+      'covers',
+      'sync_fields',
+      'sync_life',
+      'sync_parts',
+    ])
+      sql('DELETE FROM ' + table + ' WHERE event=?').run(id)
+    sql('DELETE FROM history WHERE id=?').run(id)
+    sql(
+      "UPDATE events SET content=json_object('community',?),day=NULL WHERE id=?",
+    ).run(community, id)
+    clear(id)
+  }
   function expire() {
     const expired = sql(
-      'SELECT event FROM sync_life WHERE deletedAt>0 AND deletedAt<=?',
+      'SELECT event,stamp,source FROM sync_life WHERE deletedAt>0 AND deletedAt<=?',
     ).all(Date.now() - retention)
     if (!expired.length) return
     transaction(() => {
-      for (const { event: id } of expired) {
+      for (const { event: id, stamp, source: writer } of expired) {
         const row = eventRow.get(id)
         if (!row?.deleted) continue
-        for (const table of [
-          'event_links',
-          'event_comments',
-          'event_ratings',
-          'vote_names',
-          'votes',
-          'rosters',
-          'covers',
-          'sync_fields',
-          'sync_life',
-        ])
-          sql('DELETE FROM ' + table + ' WHERE event=?').run(id)
-        sql('DELETE FROM history WHERE id=?').run(id)
-        sql(
-          "UPDATE events SET content=json_object('community',json_extract(content,'$.community')) WHERE id=?",
-        ).run(id)
         const prior = current.get(id)
-        sql('DELETE FROM sync_parts WHERE event=?').run(id)
-        if (prior) {
-          save.run(id, 'event', '', '', Date.now(), source, null)
-          changed.run(id, prior.community, prior.lineage)
-        }
-        clear(id)
+        const community = JSON.parse(row.content).community
+        purge(id, community)
+        save.run(id, 'event', '', '', stamp, writer, null)
+        if (prior) changed.run(id, prior.community, prior.lineage)
       }
     })
   }
+  // Old versions could hide an expired remote event without scrubbing its body.
+  const stale =
+    sql(`SELECT p.event, e.content FROM sync_parts p JOIN events e ON e.id=p.event
+    WHERE p.kind='event' AND p.data IS NULL AND e.deleted=1 AND json_valid(e.content)
+    AND json_extract(e.content,'$.title') IS NOT NULL`).all()
+  if (stale.length)
+    transaction(() => {
+      for (const { event, content } of stale) {
+        const main = parts.all(event).find((p) => p.kind === 'event')
+        purge(event, JSON.parse(content).community)
+        save.run(event, 'event', '', '', main.stamp, main.source, null)
+      }
+    })
   function flush() {
     expire()
     if (!sql('SELECT 1 FROM sync_dirty LIMIT 1').get()) return
@@ -363,10 +380,14 @@ export function syncStore({
     })
   }
   function snapshot({ id, community, lineage }) {
+    // Preserve distinct identifiers for duplicates that predate the input guard.
+    const row = eventRow.get(id)
+    const sibling = row && !row.deleted && match(JSON.parse(row.content), id)
     return {
       id,
       community,
       lineage,
+      ...(sibling ? { separate: true } : {}),
       legacy: !!legacy.get(id),
       fields: fieldRows.all(id),
       life: life.get(id),
@@ -441,23 +462,19 @@ export function syncStore({
         old.content,
         Date.now(),
       )
-      if (v === null)
-        sql('UPDATE events SET deleted=1,version=version+1 WHERE id=?').run(id)
-      else
-        sql(
-          'UPDATE events SET day=?,content=?,version=version+1 WHERE id=?',
-        ).run(v.day, JSON.stringify(v), id)
+      sql('UPDATE events SET day=?,content=?,version=version+1 WHERE id=?').run(
+        v.day,
+        JSON.stringify(v),
+        id,
+      )
       sql('DELETE FROM covers WHERE event=?').run(id)
-      if (v === null) db.prepare('DELETE FROM sync_life WHERE event=?').run(id)
-    } else if (v !== null) {
+    } else {
       sql('INSERT INTO events VALUES(?,?,1,?,0)').run(
         id,
         v.day,
         JSON.stringify(v),
       )
     }
-    if (v === null)
-      sql("DELETE FROM sync_parts WHERE event=? AND kind!='event'").run(id)
   }
 
   function apply(id, kind, uid, v, old) {
@@ -548,10 +565,11 @@ export function syncStore({
     )
   }
   const duplicate =
-    sql(`SELECT id FROM events WHERE deleted=0 AND day=? AND json_valid(content)
+    sql(`SELECT id FROM events WHERE deleted=0 AND day=? AND id<>? AND json_valid(content)
     AND ${identity.map((key) => "json_extract(content,'$." + key + "')=?").join(' AND ')} ORDER BY id LIMIT 1`)
-  function match(value) {
-    return duplicate.get(value.day, ...identity.map((k) => value[k]))?.id
+  function match(value, exclude = '') {
+    return duplicate.get(value.day, exclude, ...identity.map((k) => value[k]))
+      ?.id
   }
   // Stable local URLs, even after a duplicate changes its title or moves in time.
   function merge({
@@ -563,6 +581,7 @@ export function syncStore({
     life: state,
     aliases: others = [],
     legacy: incomingLegacy = false,
+    separate = false,
   }) {
     valid(
       uuid.test(remote) &&
@@ -583,7 +602,9 @@ export function syncStore({
     }
     if (known.size > 1) return false
     const id =
-      [...known][0] || (value && !state?.deletedAt && match(value)) || remote
+      [...known][0] ||
+      (!separate && value && !state?.deletedAt && match(value)) ||
+      remote
     const prior = current.get(id)
     if (
       gaps.has(id) ||
@@ -592,10 +613,25 @@ export function syncStore({
     )
       return false
     const localLegacy = !!legacy.get(id)
-    const reconcile = prior && remote === id && (incomingLegacy || localLegacy)
+    // Two legacy replicas with the same lineage already share an event.
+    // Only align rows from independent imports while the public identity agrees.
+    const bothLegacy = localLegacy && incomingLegacy
+    const legacyValue =
+      bothLegacy &&
+      prior &&
+      value &&
+      JSON.parse(eventRow.get(id)?.content ?? 'null')
+    const sameIdentity =
+      legacyValue && identity.every((k) => legacyValue[k] === value[k])
+    const reconcile =
+      value &&
+      prior &&
+      remote === id &&
+      (Boolean(incomingLegacy) !== localLegacy ||
+        (bothLegacy && (prior.lineage !== lineage || sameIdentity)))
     if (reconcile) {
-      const before = JSON.parse(eventRow.get(id).content)
-      if (!value || identity.some((k) => before[k] !== value[k])) return false
+      const before = JSON.parse(eventRow.get(id)?.content ?? 'null')
+      if (!before || identity.some((k) => before[k] !== value[k])) return false
     }
     let joined = false,
       dirty = false
@@ -610,7 +646,23 @@ export function syncStore({
     }
     const oldParts = new Map(parts.all(id).map((x) => [x.kind + x.uid, x]))
     const oldMain = oldParts.get('event')
-    if (oldMain?.data === null && value !== null) return id
+    const oldLife = life.get(id)
+    if (state) {
+      validClock(state)
+      valid(
+        Number.isSafeInteger(state.deletedAt) &&
+          state.deletedAt >= 0 &&
+          state.deletedAt <= state.stamp,
+      )
+    }
+    // Only a newer explicit lifecycle change can supersede a purge.
+    if (
+      oldMain?.data === null &&
+      value !== null &&
+      (!state || rank(state, oldMain) <= 0)
+    )
+      return id
+    if (value === null && oldLife && rank(oldLife, main) > 0) return id
     for (const entry of ids) {
       if (entry.alias === id || alias.get(entry.alias)) continue
       sql('INSERT INTO sync_aliases VALUES(?,?,?)').run(
@@ -623,7 +675,7 @@ export function syncStore({
     }
     // Old ZIPs lack stable ids for comments, votes and ratings. Match identical
     // public rows one-for-one, preserving the original browser's local reference.
-    if (!prior && incomingLegacy)
+    if (!prior && incomingLegacy && value)
       sql('INSERT OR IGNORE INTO sync_legacy VALUES(?)').run(id)
     const adoptOrigin = reconcile && localLegacy && !incomingLegacy
     if (reconcile) {
@@ -667,15 +719,6 @@ export function syncStore({
         dirty = true
       }
     }
-    const oldLife = life.get(id)
-    if (state) {
-      validClock(state)
-      valid(
-        Number.isSafeInteger(state.deletedAt) &&
-          state.deletedAt >= 0 &&
-          state.deletedAt <= state.stamp,
-      )
-    }
     if (value) {
       const local = oldMain && JSON.parse(oldMain.data)
       const oldFields = new Map(fieldRows.all(id).map((x) => [x.field, x]))
@@ -714,14 +757,17 @@ export function syncStore({
         }
       }
       const data = JSON.stringify(clean(result))
-      const winner = oldMain && rank(oldMain, main) >= 0 ? oldMain : main
+      const winner = oldMain?.data && rank(oldMain, main) >= 0 ? oldMain : main
       if (oldMain?.data !== data) writeEvent(id, result)
       if (oldMain?.data !== data || winner !== oldMain) {
         save.run(id, 'event', '', '', winner.stamp, winner.source, data)
         dirty = true
       }
     } else if (!oldMain || oldMain.data !== null || rank(main, oldMain) > 0) {
-      writeEvent(id, null)
+      if (eventRow.get(id)) {
+        sql('UPDATE events SET deleted=1,version=version+1 WHERE id=?').run(id)
+        purge(id, community)
+      }
       save.run(id, 'event', '', '', main.stamp, main.source, null)
       dirty = true
     }
@@ -794,6 +840,12 @@ export function syncStore({
     const state = life.get(id)
     if (!state?.deletedAt || state.deletedAt <= Date.now() - retention)
       return false
+    const row = eventRow.get(id)
+    if (row?.deleted && match(JSON.parse(row.content)))
+      throw Object.assign(
+        Error('已有同名、同时间、同地点的活动，请先调整现有活动后再恢复。'),
+        { status: 409 },
+      )
     return (
       sql(
         'UPDATE events SET deleted=0,version=version+1 WHERE id=? AND deleted=1 AND version=?',
@@ -801,11 +853,17 @@ export function syncStore({
     )
   }
   // A ZIP carries only public, per-record identifiers. Neither visitor keys
-  // nor local primary keys, peer credentials or deleted entries are exported.
+  // nor local primary keys, peer credentials or deleted content are exported.
   function metadata(id, people) {
     isolate(() => capture(id, 0, true))
     const rows = parts.all(id)
+    const state = life.get(id)
     const meta = {
+      ...(state && !state.deletedAt ? { life: state } : {}),
+      aliases: aliases.all(id),
+      removals: rows
+        .filter((r) => r.data === null && (people || r.kind !== 'vote'))
+        .map(({ kind, uid, source, stamp }) => ({ kind, uid, source, stamp })),
       legacy: !!legacy.get(id),
       lineage: current.get(id)?.lineage ?? origin.get(id).lineage,
       fields: fieldRows.all(id),
@@ -849,6 +907,29 @@ export function syncStore({
     valid(uuid.test(meta.lineage))
     sql('INSERT INTO sync_origins VALUES(?,?)').run(id, meta.lineage)
     capture(id, 0, true)
+    if (meta.life) {
+      validClock(meta.life)
+      valid(meta.life.deletedAt === 0)
+      sql('INSERT INTO sync_life VALUES(?,0,?,?)').run(
+        id,
+        meta.life.stamp,
+        meta.life.source,
+      )
+    }
+    for (const entry of meta.aliases ?? []) {
+      valid(
+        uuid.test(entry.alias) &&
+          uuid.test(entry.lineage) &&
+          !eventRow.get(entry.alias) &&
+          !current.get(entry.alias) &&
+          !alias.get(entry.alias),
+      )
+      sql('INSERT INTO sync_aliases VALUES(?,?,?)').run(
+        entry.alias,
+        id,
+        entry.lineage,
+      )
+    }
     for (const clock of meta.fields) {
       validClock(clock)
       valid(fields.includes(clock.field))
@@ -881,8 +962,22 @@ export function syncStore({
         ).run(uid, stamp, source, id, kind, ref)
       })
     }
+    for (const { kind, uid, stamp, source: writer } of meta.removals ?? []) {
+      valid(['vote', 'comment', 'link', 'rating'].includes(kind))
+      normalize({ kind, uid, stamp, source: writer, value: null })
+      valid(
+        !sql('SELECT 1 FROM sync_parts WHERE event=? AND kind=? AND uid=?').get(
+          id,
+          kind,
+          uid,
+        ),
+      )
+      const ref = kind === 'link' ? uid : 'sync:' + uid
+      save.run(id, kind, uid, ref, stamp, writer, null)
+    }
   }
   return {
+    match,
     flush,
     snapshot,
     merge,

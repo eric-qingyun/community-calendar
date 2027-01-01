@@ -64,6 +64,12 @@ function Timeline({ events, card, calendar, focus, clock, loaded }) {
           {brief.map((item) => card(item.event, items.indexOf(item)))}
         </div>
       )}
+      {items.length > 0 && (
+        <details className="dayList">
+          <summary>查看完整日程 · {items.length} 场</summary>
+          <div>{items.map(({ event }, i) => card(event, i))}</div>
+        </details>
+      )}
       {wide && (
         <div className="dayHint">
           <MoveHorizontal />

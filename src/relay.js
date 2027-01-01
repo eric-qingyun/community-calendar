@@ -16,6 +16,7 @@ function nickname(line) {
       /\s*(?:\+1|[（(]?(?:有第|停车|凑个|搭车|求拼|求搭|开车带|可带车|到场时间|备注[:：]).*|1[3-9]\d{9}.*)$/u,
       '',
     )
+    .replace(/\s+[^\s]+[?？]$/u, '')
     .trim()
 }
 export function nameKey(name) {
@@ -36,54 +37,88 @@ export function splitRelay(raw) {
     ? source.slice(marker.index + marker[0].length).trim()
     : source
   const lines = text.split('\n')
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const first = entry(lines[i])
-    if (first?.number !== 1 || !first.name) continue
-    const intro = lines.slice(0, i).join('\n').trim()
+  const agenda =
+    /^(?:开场|主持人介绍|嘉宾介绍|自我介绍|签到入场|活动介绍|圆桌|自由交流|互动问答|主题分享|分组讨论|总结|休息|合影|如何|为什么|什么是|认识作者|精读|讨论感想|自带|凭票|领取|注意事项|\d{1,2}[:：点])/
+  const heading = /(?:内容|议程|流程|安排|提纲|问题|主题|事项|环节)\s*[:：]?$/
+  const numbered = lines.map((line) =>
+    /^\s*\d{1,2}[.．]\d{1,2}(?:\s|日|号|$)/.test(line) ? null : entry(line),
+  )
+  const uncertain = (reason) => ({
+    text: '',
+    names: [],
+    host: '',
+    warning: reason,
+  })
+  const repeated =
+    '检测到多段编号，请在议程前单独写一行“议程：”，并将接龙名单放在最后。'
+  let start = -1
+  for (let i = 0; i < lines.length; i++) {
+    const first = numbered[i]
+    if (first?.number !== 1) continue
+    const before = lines.slice(0, i).join('\n').trim()
+    if (start !== -1) return uncertain(repeated)
+    if (heading.test(before)) continue
     if (
-      /(?:内容|议程|流程|安排|提纲|问题|主题|事项|环节)\s*[:：]?$/.test(intro)
-    )
-      continue
-    const rest = []
-    let end = i
-    for (let j = i + 1; j < lines.length; j++) {
-      if (!lines[j].trim()) continue
-      const next = entry(lines[j])
-      if (!next || !next.name) break
-      if (next.number <= (rest.at(-1)?.number ?? 1)) break
-      rest.push(next)
-      end = j
-    }
-    const agenda =
-      /^(?:开场|主持人介绍|嘉宾介绍|自我介绍|签到入场|活动介绍|圆桌|自由交流|互动问答|主题分享|分组讨论|总结|休息|合影|如何|为什么|什么是|\d{1,2}[:：点])|[。；！？?]$/
-    if (
+      !first.name ||
       agenda.test(first.name) ||
-      (rest.length && rest.every((x) => agenda.test(x.name)))
+      /[。；：]|^\d+\s*[月日点:：]/.test(first.name)
     )
       continue
-    if (
-      !marker &&
-      !rest.length &&
-      i &&
-      lines[i - 1].trim() &&
-      !/接龙|报名/.test(intro)
-    )
-      continue
-    if (/[。；：]|^\d+\s*[月日点:：]/.test(first.name)) continue
-    const names = uniqueNames(
-      [first, ...rest].map((item) => nickname(item.name)),
-    )
-    const footer = lines
-      .slice(end + 1)
-      .join('\n')
-      .trim()
-    return {
-      text: [intro, footer].filter(Boolean).join('\n'),
-      host: names[0] || '',
-      names,
-    }
+    start = i
   }
-  return { text, host: '', names: [] }
+  if (start === -1) {
+    if (numbered.some(Boolean) && !lines.some((l) => heading.test(l.trim())))
+      return uncertain(
+        '无法确定编号内容是议程还是名单。议程前请单独写一行“议程：”，接龙名单请从 1 开始编号。',
+      )
+    const review =
+      numbered.some(Boolean) ||
+      /(?:^|\n)\s*[①-⑳]|(?:^|\n)\s*[（(]\d+[）)]/u.test(text)
+    return { text, host: '', names: [], ...(review ? { review: true } : {}) }
+  }
+  const intro = lines.slice(0, start).join('\n').trim()
+  const roster = []
+  let end = start,
+    note = false
+  for (let i = start; i < lines.length; i++) {
+    const person = numbered[i]
+    if (!person) continue
+    if (person.number !== roster.length + 1 || !person.name)
+      return uncertain('名单存在空行号或编号不连续，请核对序号后重试。')
+    if (lines.slice(end + 1, i).some((l) => l.trim())) note = true
+    const name = nickname(person.name)
+    if (
+      !name ||
+      name.length > 40 ||
+      /[。；！？?]$/.test(name) ||
+      agenda.test(name)
+    )
+      return uncertain(
+        '请检查名单，每个序号只保留一个昵称，议程前请单独写一行“议程：”。',
+      )
+    roster.push(name)
+    end = i
+  }
+  const names = uniqueNames(roster)
+  const footer = lines
+    .slice(end + 1)
+    .join('\n')
+    .trim()
+  if (
+    footer &&
+    !/^(?:备注|补充|通知|时间|地点|提示|注意)[：:][^\n]+$/.test(footer)
+  )
+    note = true
+  const ambiguous =
+    numbered.slice(0, start).some(Boolean) ||
+    (!marker && intro && !/接龙|报名/.test(intro)) ||
+    note
+  return {
+    text: [intro, footer].filter(Boolean).join('\n'),
+    host: names[0],
+    names,
+    ...(ambiguous ? { review: true } : {}),
+  }
 }
 
 // An existing event may receive a participants-only list, without the host.

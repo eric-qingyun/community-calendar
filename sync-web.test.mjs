@@ -140,6 +140,7 @@ function site(t, host, ports, backup) {
   const titles = async () => (await list()).events.map((e) => e.title).sort()
   return {
     origin,
+    port: ports[host],
     call,
     status,
     list,
@@ -714,4 +715,188 @@ test('到期活动清理正文和个人互动，不再允许恢复，也不会�
     '{"community":"books"}',
   )
   after.close()
+})
+
+test('离线副本清理过期活动不能撤销另一个站点的恢复', async (t) => {
+  const { a, b, path, ports } = await pair(t)
+  await a.call(path, await a.call(path), 'DELETE')
+  await eventually(async () => assert.equal((await b.call('trash')).length, 1))
+  const snapshot = await b.snapshot()
+  const db = new DatabaseSync(snapshot)
+  db.exec('UPDATE sync_life SET deletedAt=1')
+  db.close()
+  await a.call('trash/restore', (await a.call('trash'))[0])
+  await a.call(path, { ...(await a.call(path)), title: '恢复成功' }, 'PUT')
+  const restart = site(t, two, ports, snapshot)
+  restart.tick()
+  await eventually(async () => {
+    for (const s of [a, restart]) {
+      assert.deepEqual(await s.titles(), ['恢复成功'])
+      assert.equal((await s.call(path)).count, 1)
+      assert.equal((await s.status()).state, 'ok')
+    }
+  })
+})
+test('ZIP 迁移保留已恢复和已撤回的记录，重连旧站不会倒退', async (t) => {
+  const { a, b, connect } = await separate(t)
+  const first = await a.add('books', '第一场'),
+    second = await a.add('books', '第二场')
+  const path = 'events/' + second.id
+  await a.call(path + '/vote', { mine: true, name: '阿明' }, 'PUT')
+  const [comment] = (await a.call(path + '/comments', { text: '取消' }))
+    .comments
+  await connect()
+  await eventually(async () => assert.equal((await b.call(path)).count, 1))
+  await a.call('events/' + first.id, first, 'DELETE')
+  a.tick()
+  b.tick()
+  await eventually(async () => assert.equal((await b.call('trash')).length, 1))
+  await a.call('sync/remove', { id: (await a.status()).id })
+  await a.call('trash/restore', (await a.call('trash'))[0])
+  await a.call(path + '/vote', { mine: false }, 'PUT')
+  await a.call(path + '/comments/' + comment.id, comment, 'DELETE')
+  const data = await a.call('transfer', {
+    action: 'export',
+    slug: 'books',
+    people: true,
+  })
+  await a.snapshot()
+  const c = site(t, one, { [one]: await port(), [two]: Number(b.port) })
+  await eventually(() => c.list())
+  b.changeAddress({ [one]: c.port })
+  assert.equal((await c.call('transfer', { action: 'import', data })).added, 2)
+  await c.call('sync/connect', { url: b.origin, scope: ['books'] })
+  await b.call('sync/approve', { id: (await b.status()).id })
+  c.tick()
+  await eventually(async () => {
+    for (const s of [c, b]) {
+      assert.equal((await s.titles()).length, 2)
+      assert.equal((await s.call(path)).count, 0)
+      assert.equal((await s.call(path + '/feedback')).total, 0)
+      assert.equal((await s.status()).state, 'ok')
+    }
+  })
+})
+test('旧版迁移包向空站同步后可以继续改名和报名', async (t) => {
+  const { a } = await separate(t)
+  const event = await a.add('books', '旧版活动')
+  const path = 'events/' + event.id
+  const data = await a.call('transfer', { action: 'export', slug: 'books' })
+  delete data.events[0].origin
+  const { a: target, b: peer, connect: pairSites } = await separate(t)
+  await target.call('transfer', { action: 'import', data })
+  await pairSites()
+  target.tick()
+  peer.tick()
+  await eventually(async () =>
+    assert.deepEqual(await peer.titles(), ['旧版活动']),
+  )
+  await target.call(
+    path,
+    { ...(await target.call(path)), title: '改名后' },
+    'PUT',
+  )
+  await peer.call(path + '/vote', { mine: true, name: '乙' }, 'PUT')
+  await eventually(async () => {
+    assert.deepEqual(await peer.titles(), ['改名后'])
+    assert.equal((await target.call(path)).count, 1)
+  })
+})
+
+test('远端到期清理不留互动内容，跨站评论按发表时间排序', async (t) => {
+  const { a, b, path, ports } = await pair(t)
+  await a.call(path + '/comments', { text: '第一条' })
+  await delay(15)
+  await b.call(path + '/comments', { text: '第二条' })
+  await eventually(async () => {
+    for (const s of [a, b])
+      assert.deepEqual(
+        (await s.call(path + '/feedback')).comments.map((c) => c.text),
+        ['第二条', '第一条'],
+      )
+  })
+  const backup = await b.snapshot()
+  await a.call(path, await a.call(path), 'DELETE')
+  const snap = await a.snapshot()
+  const staging = new DatabaseSync(snap)
+  staging.exec('UPDATE sync_life SET deletedAt=1')
+  staging.close()
+  const left = site(t, one, ports, snap)
+  const right = site(t, two, ports, backup)
+  left.tick()
+  right.tick()
+  await eventually(async () => {
+    assert.deepEqual(await right.titles(), [])
+    assert.equal((await right.status()).state, 'ok')
+  })
+  const db = new DatabaseSync(await right.snapshot())
+  try {
+    for (const table of [
+      'event_links',
+      'event_comments',
+      'votes',
+      'vote_names',
+      'history',
+      'sync_life',
+    ])
+      assert.equal(
+        db.prepare('SELECT COUNT(*) n FROM ' + table).get().n,
+        0,
+        table,
+      )
+    assert.deepEqual(
+      JSON.parse(db.prepare('SELECT content FROM events').get().content),
+      { community: 'hiking' },
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('同一来源的历史重复活动保持独立编号，删除一场不会误删另一场', async (t) => {
+  const { a, b, connect } = await separate(t)
+  const { a: source } = await separate(t)
+  await source.add('books', '同一时间')
+  const data = await source.call('transfer', {
+    action: 'export',
+    slug: 'books',
+    people: true,
+  })
+  const first = data.events[0]
+  const other = '87e52221-4444-4444-8888-499999999999'
+  data.events.push({
+    ...first,
+    id: other,
+    origin: undefined,
+    host: '乙',
+    roster: ['小乙'],
+  })
+  await a.call('transfer', { action: 'import', data })
+  await connect()
+  a.tick()
+  b.tick()
+  await eventually(async () => {
+    assert.equal((await b.titles()).length, 2)
+    assert.equal((await b.status()).state, 'ok')
+  })
+  await a.call('events/' + first.id, { version: 1 }, 'DELETE')
+  await eventually(async () => {
+    assert.equal((await b.titles()).length, 1)
+    assert.deepEqual((await b.call('events/' + other)).participants, ['小乙'])
+  })
+})
+test('跨站合并后的备用链接随迁移包保留', async (t) => {
+  const { a, b, connect } = await separate(t)
+  const left = await a.add('books', '双站读书会')
+  const right = await b.add('books', '双站读书会')
+  await connect()
+  a.tick()
+  b.tick()
+  await eventually(async () =>
+    assert.equal((await a.call('events/' + right.id)).id, left.id),
+  )
+  const pack = await a.call('transfer', { action: 'export', slug: 'books' })
+  const { a: target } = await separate(t)
+  await target.call('transfer', { action: 'import', data: pack })
+  assert.equal((await target.call('events/' + right.id)).id, left.id)
 })

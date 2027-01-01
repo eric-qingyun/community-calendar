@@ -1,3 +1,4 @@
+import { uniqueNames } from './relay'
 import React, { useState, useEffect } from 'react'
 import { api, today } from './utils'
 import { zipSync, strToU8, strFromU8 } from 'fflate'
@@ -90,7 +91,7 @@ export default function Transfer({ all, slug }) {
           e.comments.length,
           ...(people
             ? [
-                [...new Set([...e.roster, ...e.votes.filter(Boolean)])].join(
+                uniqueNames([...e.roster, ...e.votes.filter(Boolean)]).join(
                   '、',
                 ),
               ]
@@ -183,6 +184,12 @@ export default function Transfer({ all, slug }) {
           {preview && (
             <>
               <div className="migrationInfo">
+                {!!preview.stats.similar && (
+                  <p>
+                    有 {preview.stats.similar}{' '}
+                    场与包内其他活动同名、同时间和地点。将按各自的活动编号保留，请在导入后核对。
+                  </p>
+                )}
                 {!!preview.stats.legacy && (
                   <p>
                     有 {preview.stats.legacy}{' '}
@@ -193,6 +200,17 @@ export default function Transfer({ all, slug }) {
                 {preview.stats.added} 场<br />
                 重复 {preview.stats.duplicate} 场 · 冲突{' '}
                 {preview.stats.conflict} 场<br />
+                {preview.stats.conflicts?.length > 0 && (
+                  <details>
+                    <summary>查看跳过的冲突活动</summary>
+                    {preview.stats.conflicts.map((item, i) => (
+                      <p key={i}>
+                        /{item.community} · {item.day} {item.start} {item.title}{' '}
+                        — {item.reason}
+                      </p>
+                    ))}
+                  </details>
+                )}
                 {preview.data.communities.map((c) => c.name).join('、')}
               </div>
               <button
