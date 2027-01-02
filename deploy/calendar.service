@@ -9,7 +9,11 @@ EnvironmentFile=/etc/community-calendar/service.env
 EnvironmentFile=-/etc/community-calendar/analysis.env
 Environment=DATA_DIR=/var/lib/community-calendar
 Environment=TRUST_NGINX=1
-ExecStart=/usr/bin/node /opt/community-calendar/server.mjs
+ExecStart=/usr/bin/node /opt/community-calendar/deploy/run-calendar.mjs
+CPUWeight=80
+IOWeight=80
+MemoryHigh=512M
+MemoryMax=1G
 Restart=on-failure
 ProtectSystem=strict
 ProtectHome=true

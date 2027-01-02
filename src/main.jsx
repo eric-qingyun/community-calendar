@@ -592,7 +592,7 @@ function App() {
   }, [all, page, item, rankedView, slug])
   function create(day = rankedView ? today() : focus, p = 1) {
     setItem({
-      community: slug || 'demo',
+      community: slug || all[0]?.slug || '',
       day,
       start: ['09:00', '14:00', '19:00'][p],
       end: ['10:00', '16:00', '21:00'][p],

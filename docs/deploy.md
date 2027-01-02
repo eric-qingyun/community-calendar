@@ -2,7 +2,7 @@
 
 [返回项目首页](../README.md) · [数据备份与恢复](data.md)
 
-以下步骤适用于使用 systemd 和 Nginx 的 Linux 主机。示例采用独立子域名、单个 Node.js 进程和本机 SQLite。准备好指向服务器的域名及 HTTPS 证书。请先在本地验证，再开放访问。
+以下步骤适用于使用 systemd 和 Nginx 的 Linux 主机。示例采用独立子域名、一个日历实例（管理进程和日历子进程）和本机 SQLite。准备好指向服务器的域名及 HTTPS 证书。请先在本地验证，再开放访问。
 
 ## 1. 构建应用
 
@@ -15,10 +15,12 @@ npm run build
 npm test
 ```
 
-部署需要整个 `dist/` 目录和 `release/server.mjs`。若在其他机器构建，把这两项和 `deploy/` 上传到服务器的临时目录，保持目录结构，进入该目录执行后续命令。运行时无需上传 `node_modules` 或本地数据库。
+使用示例服务时，部署需要 `dist/`、`release/server.mjs`、`package.json` 和 `deploy/`。若在其他机器构建，把这四项上传到服务器的临时目录，保持目录结构，进入该目录执行后续命令。运行时无需上传 `node_modules` 或本地数据库。
 
 ```sh
-sudo install -d -m 755 /opt/community-calendar
+sudo install -d -m 755 /opt/community-calendar/deploy
+sudo install -m 644 deploy/updater.mjs deploy/run-calendar.mjs /opt/community-calendar/deploy/
+sudo install -m 644 package.json /opt/community-calendar/
 sudo install -m 644 release/server.mjs /opt/community-calendar/server.mjs
 sudo cp -R dist /opt/community-calendar/
 sudo install -d -m 700 /etc/community-calendar
@@ -30,6 +32,8 @@ command -v node
 部署后应有 `/opt/community-calendar/server.mjs` 和 `/opt/community-calendar/dist/index.html`。不要把 `server.mjs` 放在 `dist/` 内。
 
 ## 2. 设置服务
+
+示例服务会启用[系统更新](updates.md)。所有访客都可以确认安装官方签名的兼容版本，更新影响当前实例所有社区。保留自定义代码或需要限制升级权限时，请把示例 ExecStart 的 `deploy/run-calendar.mjs` 改为 `server.mjs`，保留普通模式。
 
 检查 [calendar.service](../deploy/calendar.service) 中的 `ExecStart`。默认使用 `/usr/bin/node`，若路径不同，换成系统服务能访问的 Node 24 绝对路径。服务启用了 `ProtectHome`，不能直接用个人家目录中的 Node。
 
@@ -84,4 +88,4 @@ Environment=CALENDAR_SYNC_FILE=%d/sync.json
 
 ## 更新站点
 
-先[备份数据库](data.md)和服务密钥。使用新版本重新构建，替换应用文件并重启服务，保持数据目录不变。若更新了 systemd 单元文件，先执行 `sudo systemctl daemon-reload`。上线前确认代理和访问权限满足需求，默认没有管理员审批。
+请先[备份数据库](data.md)和服务密钥。首次启用、网页确认更新、手动更新和故障恢复详见[系统更新指南](updates.md)。使用普通模式时，重新构建并替换程序文件后重启本站服务，保持数据目录不变。

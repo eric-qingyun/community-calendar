@@ -1454,3 +1454,47 @@ test('public subscription next link includes dates and community for all pages',
   assert.equal(b.next, null)
   assert.equal(new Set([...a.events, ...b.events].map((e) => e.id)).size, 101)
 })
+
+test('unmanaged calendar shows the running version and never installs via a web request', async (t) => {
+  const { call, port } = await setup(t)
+  const state = await call('system/update')
+  assert.match(state.current, /^\d+\.\d+\.\d+$/)
+  assert.equal(state.enabled, false)
+  await call('system/update', 'POST', { action: 'check' }, 403)
+  const base = '127.0.0.1:' + port
+  for (const [body, status] of [
+    [{ action: 'install', version: '2.0.0', url: 'https://example.org' }, 400],
+    [{ action: 'install', version: '2.0.0' }, 409],
+  ]) {
+    const r = await fetch('http://' + base + '/api/system/update', {
+      method: 'POST',
+      headers: {
+        origin: 'https://' + base,
+        'x-real-ip': '192.0.2.2',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+    assert.equal(r.status, status)
+  }
+})
+
+test('upgrades preserve existing communities without injecting the demo community', async (t) => {
+  const { dir, event, call } = await setup(t)
+  const db = new DatabaseSync(join(dir, 'events.db'))
+  db.prepare(
+    "UPDATE communities SET slug='garden', name='花园' WHERE slug=?",
+  ).run(event.community)
+  db.close()
+  const proc = spawn(process.execPath, ['server.mjs'], {
+    env: { PATH: process.env.PATH, PORT: '0', DATA_DIR: dir },
+  })
+  await once(proc.stdout, 'data')
+  proc.kill()
+  await once(proc, 'exit')
+  const result = await call('events?from=2026-06-01&to=2026-06-02')
+  assert.deepEqual(
+    result.communities.map((c) => c.slug),
+    ['garden'],
+  )
+})

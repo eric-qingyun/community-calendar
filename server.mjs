@@ -1,3 +1,5 @@
+import metadata from './package.json' with { type: 'json' }
+import { updateRequest } from './update-client.mjs'
 import { publicFeed } from './public-feed.mjs'
 import { calendarSync } from './sync.mjs'
 import { transfer } from './transfer.mjs'
@@ -58,7 +60,7 @@ const analysis = analysisService(sql)
 const images = imageService(sql)
 const { cover } = images
 db.exec(
-  "CREATE TABLE IF NOT EXISTS communities(slug TEXT PRIMARY KEY,name TEXT UNIQUE); INSERT OR IGNORE INTO communities VALUES ('demo','示例社区');",
+  "CREATE TABLE IF NOT EXISTS communities(slug TEXT PRIMARY KEY,name TEXT UNIQUE); INSERT INTO communities SELECT 'demo','示例社区' WHERE NOT EXISTS (SELECT 1 FROM communities);",
 )
 const communities = () => sql('SELECT * FROM communities ORDER BY rowid').all()
 const eventTags = (slug = '') =>
@@ -376,6 +378,33 @@ http
         return send(publicFeed(sql, check, validDay, u.searchParams))
       }
       limit('all' + ip, 900)
+      if (path === '/api/system/version' && m === 'GET')
+        return send({ current: metadata.version })
+      if (path === '/api/system/update') {
+        check(m === 'GET' || m === 'POST', '只允许查看和确认更新', 405)
+        let action = 'status',
+          version
+        if (m === 'POST') {
+          check(
+            req.headers.origin ===
+              (secure ? 'https://' : 'http://') + req.headers.host,
+            '请从本站操作',
+            403,
+          )
+          limit('update:' + ip, 20)
+          const request = await bodyOf(req, 512)
+          action = request.action
+          version = request.version
+          check(
+            (action === 'check' && Object.keys(request).length === 1) ||
+              (action === 'install' &&
+                typeof version === 'string' &&
+                Object.keys(request).length === 2),
+          )
+        }
+        const result = await updateRequest(action, version, metadata.version)
+        return send(result, undefined, action === 'install' ? 202 : 200)
+      }
       if (path === '/api/sync') return await sync.handle(req, res)
       if (path === '/api/sync/status' && m === 'GET') return send(sync.status())
       if (path === '/api/sync/locations' && m === 'GET')

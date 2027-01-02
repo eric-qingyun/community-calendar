@@ -2,7 +2,14 @@ import { uniqueNames } from './relay'
 import React, { useState, useEffect } from 'react'
 import { api, today } from './utils'
 import { zipSync, strToU8, strFromU8 } from 'fflate'
-import { ArrowLeftRight, Download, Upload, Trash2 } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  Download,
+  Upload,
+  Trash2,
+  RefreshCw,
+} from 'lucide-react'
+import Updates from './Updates.jsx'
 import Sync from './Sync.jsx'
 
 const archive = (bytes) => zipSync({ 'calendar.json': bytes }, { level: 0 })
@@ -130,27 +137,39 @@ export default function Transfer({ all, slug }) {
   return (
     <div className="migration">
       <div className="transferTabs">
-        {['导出数据', '导入数据', '双向同步', '回收站'].map((t, i) => (
-          <button
-            key={t}
-            aria-pressed={tab === i}
-            disabled={busy || done}
-            className={tab === i ? 'primary' : 'border'}
-            onClick={() => {
-              setTab(i)
-              msg('')
-              set(null)
-            }}
-          >
-            {[<Download />, <Upload />, <ArrowLeftRight />, <Trash2 />][i]}
-            {t}
-          </button>
-        ))}
+        {['导出数据', '导入数据', '双向同步', '回收站', '系统更新'].map(
+          (t, i) => (
+            <button
+              key={t}
+              aria-pressed={tab === i}
+              disabled={busy || done}
+              className={tab === i ? 'primary' : 'border'}
+              onClick={() => {
+                setTab(i)
+                msg('')
+                set(null)
+              }}
+            >
+              {
+                [
+                  <Download />,
+                  <Upload />,
+                  <ArrowLeftRight />,
+                  <Trash2 />,
+                  <RefreshCw />,
+                ][i]
+              }
+              {t}
+            </button>
+          ),
+        )}
       </div>
       {done ? (
         <button className="primary" onClick={() => location.reload()}>
           刷新查看日历
         </button>
+      ) : tab === 4 ? (
+        <Updates />
       ) : tab === 3 ? (
         <Trash all={all} slug={community} choose={choose} />
       ) : tab === 2 ? (

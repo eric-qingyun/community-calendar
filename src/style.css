@@ -3142,14 +3142,16 @@ article .description {
   gap: 10px;
 }
 .migration > .transferTabs {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
-.transferTabs button {
-  border: 1.5px solid var(--ink, #171714);
+.migration > .transferTabs button {
+  border: var(--line);
   height: 42px;
-  padding: 0 5px;
+  padding: 0 2px;
+  gap: 4px;
+  font-size: 13px;
 }
-.transferTabs button + button {
+.migration > .transferTabs button + button {
   border-left: 0;
 }
 .transferExtras {
@@ -3495,4 +3497,34 @@ article .description {
 }
 .feedLink .actions {
   margin-top: 10px;
+}
+
+.updatePanel, .releaseStatus {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.releaseStatus {
+  gap: 4px;
+  border-left: 5px solid var(--yellow);
+  background: #fff1bf;
+  padding: 14px;
+}
+.releaseStatus strong {
+  font-size: 19px;
+}
+.releaseStatus b {
+  color: var(--blue);
+}
+.updatePanel .releaseNotes {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  max-height: 25vh;
+  overflow: auto;
+}
+@media (max-width: 490px) {
+  .migration > .transferTabs button:last-child {
+    border-left: var(--line);
+    grid-column: 1/-1;
+  }
 }
