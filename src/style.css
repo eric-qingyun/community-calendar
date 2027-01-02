@@ -3453,3 +3453,46 @@ article .description {
     border-top: 0;
   }
 }
+
+.shareDates {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.quickDates {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+.quickDates button {
+  min-height: 38px;
+  padding: 0;
+  background: #ebe8dc;
+  font-weight: 700;
+}
+.quickDates button[aria-pressed='true'] {
+  background: var(--yellow);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.shareDates input {
+  min-width: 0;
+  max-width: 100%;
+}
+.feedLink {
+  border-top: 1px solid #cbc6b9;
+  padding-top: 12px;
+}
+.feedLink summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--blue);
+}
+.feedLink > * + * {
+  margin-top: 10px;
+}
+.feedLink input {
+  font-size: 14px;
+}
+.feedLink .actions {
+  margin-top: 10px;
+}

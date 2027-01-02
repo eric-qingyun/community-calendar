@@ -1332,3 +1332,125 @@ test('跨站累积超过 50 条资料可以迁移，同包的历史重名活动�
     db.close()
   }
 })
+
+import { shareRange, shortcuts } from './src/shareRange.js'
+
+test('share periods cover Monday to Sunday, custom spans, year boundaries and leap months', () => {
+  assert.deepEqual(shortcuts('2027-01-03').slice(1), [
+    ['本周', '2026-12-28', '2027-01-03'],
+    ['上周', '2026-12-21', '2026-12-27'],
+    ['本月', '2027-01-01', '2027-01-31'],
+    ['上月', '2026-12-01', '2026-12-31'],
+  ])
+  assert.ok(shareRange('2024-02-01', '2024-02-29').fullMonth)
+  assert.ok(shareRange('2026-12-28', '2027-01-03').week)
+  assert.ok(shareRange('2026-12-31', '2026-12-31').daily)
+  const custom = shareRange('2026-12-31', '2027-02-03')
+  assert.ok(custom.custom)
+  assert.equal(custom.title, '2026年12月31日 – 2027年2月3日')
+  for (const start of ['', '2026-02-29', '2027-03-01', '2024-01-01'])
+    assert.ok(shareRange(start, '2027-02-03').error)
+})
+
+test('public subscriptions allow cross-origin reads only, exclude names and match exported scores', async (t) => {
+  const { call, event, bob, port } = await setup(t)
+  const a = await call('events', 'POST', {
+    ...event,
+    day: '2020-01-01',
+    roster: ['甲'],
+  })
+  const b = await call('events', 'POST', { ...event, day: '2020-03-01' })
+  await call('communities', 'POST', { name: '其他社区', slug: 'other' })
+  await call('events', 'POST', { ...event, community: 'other', day: b.day })
+  const path = 'events/' + a.id
+  await call(path + '/rating', 'PUT', { score: 5 })
+  await call(path + '/rating', 'PUT', { score: 4 }, 200, '192.0.2.1', bob)
+  await call(path + '/comments', 'POST', { text: '不属于订阅内容' })
+  const query =
+    'v1/events?from=' + a.day + '&to=' + b.day + '&community=' + event.community
+  const result = await call(query)
+  assert.deepEqual(
+    result.events.map((e) => e.id),
+    [a.id, b.id],
+  )
+  const [rated, blank] = result.events
+  assert.deepEqual(rated.rating, { average: 4.5, count: 2 })
+  assert.deepEqual(blank.rating, { average: null, count: 0 })
+  assert.equal(rated.path, '/' + event.community + '/event/' + a.id)
+  assert.deepEqual(
+    Object.keys(rated).sort(),
+    [
+      'id',
+      'community',
+      'communityName',
+      'title',
+      'day',
+      'start',
+      'end',
+      'location',
+      'tags',
+      'description',
+      'rating',
+      'path',
+    ].sort(),
+  )
+  const data = await call('transfer', 'POST', {
+    action: 'export',
+    slug: event.community,
+    people: false,
+    art: false,
+  })
+  assert.deepEqual(
+    data.events.map((e) => e.averageRating),
+    [4.5, null],
+  )
+  assert.deepEqual(data.events[0].ratings, [5, 4])
+  const base = 'http://127.0.0.1:' + port + '/api/'
+  for (const [url, method, status, cors] of [
+    [query, 'GET', 200, '*'],
+    [query, 'OPTIONS', 204, '*'],
+    [query, 'POST', 405, '*'],
+    [path, 'GET', 200, null],
+  ]) {
+    const r = await fetch(base + url, {
+      method,
+      headers: { 'x-real-ip': '192.0.2.4', origin: 'https://example.org' },
+    })
+    assert.equal(r.status, status)
+    assert.equal(r.headers.get('access-control-allow-origin'), cors)
+    assert.equal(r.headers.has('set-cookie'), false)
+    if (url === query && method === 'GET')
+      assert.deepEqual(await r.json(), result)
+  }
+  await call('events/' + b.id, 'DELETE', b)
+  assert.equal((await call(query)).events.length, 1)
+  for (const bad of [
+    'from=2020-02-30',
+    'from=2020-01-01&to=2021-01-01',
+    'page=0',
+    'page=2.5',
+    'from=2020-03-02&to=2020-01-01',
+  ])
+    await call('v1/events?' + bad, 'GET', undefined, 400)
+  await call('v1/events?community=missing', 'GET', undefined, 404)
+})
+test('public subscription next link includes dates and community for all pages', async (t) => {
+  const { call, dir, event } = await setup(t)
+  const db = new DatabaseSync(join(dir, 'events.db'))
+  const insert = db.prepare(
+    'INSERT INTO events(id,day,version,content) VALUES(?,?,1,?)',
+  )
+  for (let i = 0; i < 101; i++)
+    insert.run(crypto.randomUUID(), event.day, JSON.stringify(event))
+  db.close()
+  const a = await call(
+    'v1/events?from=' + event.day + '&community=' + event.community,
+  )
+  assert.equal(a.events.length, 100)
+  assert.ok(a.next.includes('community=' + event.community))
+  const b = await call(a.next.slice(5))
+  assert.equal(b.to, a.to)
+  assert.equal(b.from, a.from)
+  assert.equal(b.next, null)
+  assert.equal(new Set([...a.events, ...b.events].map((e) => e.id)).size, 101)
+})

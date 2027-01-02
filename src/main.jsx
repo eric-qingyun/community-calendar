@@ -825,12 +825,10 @@ function App() {
                 {view !== '信息流' && (
                   <button
                     className="border sharePeriod"
-                    onClick={() =>
-                      show(daily ? '分享日程' : '分享' + view + '历')
-                    }
+                    onClick={() => show('分享')}
                   >
                     <Share2 />
-                    {daily ? '分享日程' : '分享' + view + '历'}
+                    分享
                   </button>
                 )}
               </div>
@@ -1323,13 +1321,10 @@ function App() {
               }
             />
           )}
-          {['分享月历', '分享周历', '分享日程'].includes(modal) && (
+          {modal === '分享' && (
             <Schedule
-              month={month}
-              daily={daily}
               start={daily ? focus : month ? first(focus) : from}
               end={daily ? focus : last}
-              title={title}
               community={slug}
             />
           )}

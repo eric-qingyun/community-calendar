@@ -1,3 +1,4 @@
+import { publicFeed } from './public-feed.mjs'
 import { calendarSync } from './sync.mjs'
 import { transfer } from './transfer.mjs'
 import { ranking } from './ranking.mjs'
@@ -364,6 +365,16 @@ http
       check(isIP(raw), '地址无效')
       const ip = createHmac('sha256', salt).update(raw).digest('hex')
       const visitor = registrationKey(browserId(req))
+      if (path === '/api/v1/events') {
+        res.setHeader('Access-Control-Allow-Origin', '*')
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+        res.setHeader('Allow', 'GET, OPTIONS')
+        limit('feed:' + ip, 120)
+        if (m === 'OPTIONS') return send(null, undefined, 204)
+        check(m === 'GET', '订阅接口仅支持读取', 405)
+        return send(publicFeed(sql, check, validDay, u.searchParams))
+      }
       limit('all' + ip, 900)
       if (path === '/api/sync') return await sync.handle(req, res)
       if (path === '/api/sync/status' && m === 'GET') return send(sync.status())

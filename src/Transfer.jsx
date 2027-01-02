@@ -73,6 +73,7 @@ export default function Transfer({ all, slug }) {
           '发起人',
           '标签',
           '简介',
+          '平均评分',
           '评分数',
           '评论数',
           ...(people ? ['参与人'] : []),
@@ -87,6 +88,7 @@ export default function Transfer({ all, slug }) {
           e.host,
           e.tags.join('、'),
           e.description,
+          e.averageRating ?? '',
           e.ratings.length,
           e.comments.length,
           ...(people
@@ -107,7 +109,7 @@ export default function Transfer({ all, slug }) {
         ),
         {
           columns: rows[0].map((_, i) => ({
-            width: [4, 8, 11].includes(i) ? 40 : 16,
+            width: [4, 8, 12].includes(i) ? 40 : 16,
           })),
         },
         { worker: false },
@@ -316,7 +318,10 @@ export default function Transfer({ all, slug }) {
               已缓存的活动配图<small>仅 ZIP</small>
             </label>
           </div>
-          <p>ZIP 可迁移活动、资料链接、评分和评论。Excel 仅含活动清单。</p>
+          <p>
+            Excel 包含平均评分和评分数，未评分时均分留空。ZIP
+            还保留每次打分、评论和资料链接。
+          </p>
           <div className="actions">
             <button
               className="primary"
@@ -336,6 +341,7 @@ export default function Transfer({ all, slug }) {
           <p>
             文件包含发起人等公开信息，请妥善保管。接口配置和浏览器标识不会导出。
           </p>
+          <FeedLink key={community} community={community} />
         </>
       )}
       {(busy || message) && (
@@ -433,5 +439,56 @@ function Trash({ all, slug, choose }) {
         </div>
       ))}
     </>
+  )
+}
+
+function FeedLink({ community }) {
+  const [status, setStatus] = useState('')
+  const url = new URL('/api/v1/events', location.origin)
+  if (community) url.searchParams.set('community', community)
+  return (
+    <details className="feedLink">
+      <summary>订阅活动数据 · 开放 API</summary>
+      <p>
+        供网页或小程序只读访问。按上方社区生成链接，默认返回从今天起 30
+        天的活动，独立于导出日期。
+      </p>
+      <input
+        aria-label="订阅地址"
+        readOnly
+        value={url.href}
+        onFocus={(e) => e.target.select()}
+      />
+      <div className="actions">
+        <a
+          className="border"
+          target="_blank"
+          rel="noopener noreferrer"
+          href={url.href}
+        >
+          预览 JSON
+        </a>
+        <button
+          className="primary"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(url.href)
+              setStatus('已复制订阅地址')
+            } catch {
+              setStatus('请选中上方网址手动复制')
+            }
+          }}
+        >
+          复制订阅地址
+        </button>
+      </div>
+      {status && <p role="status">{status}</p>}
+      <p>
+        使用 GET 定时读取，无需密钥。可传 from、to
+        指定起止日期（YYYY-MM-DD，最多 366 天）。每页 100 场，按 next
+        读取后续页，直到返回 null。建议每 5 分钟更新一次。
+      </p>
+      <p>仅含公开活动信息和评分汇总，不含参与人名单、评论或接口配置。</p>
+    </details>
   )
 }

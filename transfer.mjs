@@ -71,6 +71,11 @@ export function transfer({
         ...clean(JSON.parse(row.content)),
         ...record(row.id, people, art),
       }
+      // Derived only on export. Imports still use individual scores from older ZIPs.
+      const sum = item.ratings.reduce((total, score) => total + score, 0)
+      item.averageRating = item.ratings.length
+        ? Math.round((10 * sum) / item.ratings.length) / 10
+        : null
       total += countRecords(item)
       check(
         total <= 50000,

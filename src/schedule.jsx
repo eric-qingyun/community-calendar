@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Download, Share2, CalendarDays, List } from 'lucide-react'
+import { shareRange, shortcuts } from './shareRange'
 import QRCode from 'qrcode'
 import { add, api, dayOf, weeks, part, parts } from './utils'
 
@@ -24,14 +25,15 @@ function wrap(ctx, text, width) {
   return lines
 }
 // Group by local calendar date. Keep entire cards together across page breaks.
-function gridPages({ start, end, month, community }, events, names, g, font) {
+function gridPages({ start, end, week, community }, events, names, g, font) {
+  const byWeek = !week
   const limit = 6700,
     cell = 260,
-    rail = month ? 0 : 112
+    rail = byWeek ? 0 : 112
   const first = add(start, -dayOf(start))
   const dates = Array.from({ length: 7 }, (_, i) => add(first, i))
   const rows = []
-  if (month) {
+  if (byWeek) {
     for (let d = first; d <= end; d = add(d, 7))
       rows.push({ dates: dates.map((_, i) => add(d, i)) })
   } else parts.forEach((period, k) => rows.push({ dates, period, k }))
@@ -44,7 +46,7 @@ function gridPages({ start, end, month, community }, events, names, g, font) {
   for (const row of rows) {
     const pending = row.dates.map((day) =>
       (byDay.get(day) || [])
-        .filter((e) => month || part(e) === row.k)
+        .filter((e) => byWeek || part(e) === row.k)
         .map((e, i) => {
           font(30, 800)
           const heading = wrap(g, e.title, 214)
@@ -67,9 +69,9 @@ function gridPages({ start, end, month, community }, events, names, g, font) {
     )
     let more = false
     do {
-      let height = month ? 142 : 236
+      let height = byWeek ? 142 : 236
       const cells = pending.map((queue) => {
-        let used = month ? 66 : 16
+        let used = byWeek ? 66 : 16
         const cards = []
         while (queue.length && used + queue[0].h + 12 <= limit) {
           const card = queue.shift()
@@ -94,13 +96,14 @@ function gridPages({ start, end, month, community }, events, names, g, font) {
   return { pages, cell, rail, dates }
 }
 function drawGrid(
-  { month, start, end, community, title },
+  { week, custom, start, end, community, title },
   events,
   names,
   { pages, cell, rail, dates },
   i,
   { canvas, g, box, label, art, qr },
 ) {
+  const byWeek = !week
   const page = pages[i],
     left = 64,
     gridWidth = cell * 7 + rail
@@ -120,7 +123,11 @@ function drawGrid(
   )
   g.textAlign = 'right'
   label(
-    month ? 'MONTHLY   /   月历' : 'WEEKLY   /   周历',
+    custom
+      ? 'CALENDAR   /   活动日历'
+      : byWeek
+        ? 'MONTHLY   /   月历'
+        : 'WEEKLY   /   周历',
     w - left,
     62,
     32,
@@ -129,15 +136,8 @@ function drawGrid(
   )
   g.textAlign = 'left'
   g.drawImage(art, w - 760, 94, 760, 228)
-  label(title, left, 224, month ? 100 : 76, 900, ink, w - 860)
-  label(
-    (month ? '本月' : '本周') + '共 ' + events.length + ' 场活动',
-    left + 4,
-    297,
-    39,
-    700,
-    blue,
-  )
+  label(title, left, 224, byWeek ? 100 : 76, 900, ink, w - 860)
+  label('共 ' + events.length + ' 场活动', left + 4, 297, 39, 700, blue)
   const Y = 366,
     top = Y + 88
   box(ink, left - 2, Y - 2, gridWidth + 4, page.height + 92)
@@ -151,7 +151,7 @@ function drawGrid(
     const x = left + rail + c * cell
     cellBox(x, Y, cell, 88, c >= 5 ? '#ffe4d9' : '#ebe9df')
     label(
-      '周' + weeks[c] + (month ? '' : '  ' + d.slice(5).replace('-', '.')),
+      '周' + weeks[c] + (byWeek ? '' : '  ' + d.slice(5).replace('-', '.')),
       x + cell / 2,
       Y + 57,
       35,
@@ -174,18 +174,18 @@ function drawGrid(
         d = ds[c]
       const outside = d < start || d > end
       cellBox(x, y, cell, height, outside ? '#edebe3' : '#fffefa')
-      if (month && !outside) {
+      if (byWeek && !outside) {
         label(
-          String(+d.slice(8)),
+          custom ? d.slice(5).replace('-', '.') : String(+d.slice(8)),
           x + 16,
           y + 46,
           40,
           800,
           c >= 5 ? '#c73518' : ink,
         )
-        if (more && cards.length) label('续', x + 88, y + 42, 23, 600)
+        if (more && cards.length) label('续', x + 140, y + 42, 23, 600)
       }
-      let cy = y + (month ? 66 : 16)
+      let cy = y + (byWeek ? 66 : 16)
       for (const { e, i, heading, info, h } of cards) {
         const color = (c + i + (period ? parts.indexOf(period) : 0)) % 3
         box(['#e1e9ff', '#fff0bc', '#ffe3d9'][color], x + 10, cy, cell - 20, h)
@@ -222,11 +222,11 @@ function drawGrid(
 }
 
 async function renderSchedule(props, events, names, grid) {
-  const { start, end, community, title, month, daily } = props
+  const { start, end, community, title, fullMonth, daily, custom } = props
   const canvas = document.createElement('canvas')
   const g = canvas.getContext('2d')
   const url = new URL('/' + community, location.origin)
-  url.searchParams.set('view', daily ? 'day' : month ? 'month' : 'week')
+  url.searchParams.set('view', daily ? 'day' : props.week ? 'week' : 'month')
   url.searchParams.set('date', start)
   const qr = await QRCode.toCanvas(url.href, {
     width: grid ? 264 : 224,
@@ -307,9 +307,11 @@ async function renderSchedule(props, events, names, grid) {
       label(
         daily
           ? 'DAILY  /  日程'
-          : month
-            ? 'MONTHLY  /  月历'
-            : 'WEEKLY  /  周历',
+          : custom
+            ? 'CALENDAR  /  活动日历'
+            : fullMonth
+              ? 'MONTHLY  /  月历'
+              : 'WEEKLY  /  周历',
         725,
         63,
         30,
@@ -319,7 +321,13 @@ async function renderSchedule(props, events, names, grid) {
       )
       g.drawImage(art, 576, 128, 504, 151)
       label(
-        daily ? '当天活动一览' : month ? '月度活动一览' : '每周活动一览',
+        daily
+          ? '当天活动一览'
+          : custom
+            ? '活动一览'
+            : fullMonth
+              ? '月度活动一览'
+              : '每周活动一览',
         52,
         225,
         76,
@@ -385,7 +393,7 @@ async function renderSchedule(props, events, names, grid) {
         (names[community] || '全部社区') +
           '-' +
           start +
-          (daily ? '日程' : month ? '月历' : '周历') +
+          (daily ? '日程' : custom ? '至' + end : fullMonth ? '月历' : '周历') +
           (daily ? '' : grid ? '-日历版' : '-长图版') +
           (pages.length > 1 ? '-' + (i + 1) : '') +
           '.png',
@@ -397,70 +405,123 @@ async function renderSchedule(props, events, names, grid) {
   return files
 }
 
-export function Schedule(props) {
-  const [grid, setGrid] = useState(!props.daily)
+export function Schedule({ start: initialStart, end: initialEnd, community }) {
+  const [[start, end], setRange] = useState([initialStart, initialEnd])
+  const [grid, setGrid] = useState(true)
+  const range = shareRange(start, end)
+  return (
+    <>
+      <div className="shareDates">
+        <div role="group" aria-label="快捷日期" className="quickDates">
+          {shortcuts().map(([label, a, b]) => (
+            <button
+              key={label}
+              aria-pressed={a === start && b === end}
+              onClick={() => setRange([a, b])}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="migrationDates">
+          <label>
+            开始日期
+            <input
+              type="date"
+              min="2000-01-01"
+              max="2099-12-31"
+              value={start}
+              onChange={(e) => setRange([e.target.value, end])}
+            />
+          </label>
+          <label>
+            结束日期
+            <input
+              type="date"
+              min="2000-01-01"
+              max="2099-12-31"
+              value={end}
+              onChange={(e) => setRange([start, e.target.value])}
+            />
+          </label>
+        </div>
+      </div>
+      {range.error ? (
+        <p role="alert">{range.error}</p>
+      ) : (
+        <>
+          {!range.daily && (
+            <div className="modeBar" role="group" aria-label="图片样式">
+              <button aria-pressed={grid} onClick={() => setGrid(true)}>
+                <CalendarDays />
+                日历版
+              </button>
+              <button aria-pressed={!grid} onClick={() => setGrid(false)}>
+                <List />
+                长图版
+              </button>
+            </div>
+          )}
+          <ScheduleData
+            key={[community, start, end].join(':')}
+            props={{ ...range, community }}
+            grid={!range.daily && grid}
+          />
+        </>
+      )}
+    </>
+  )
+}
+
+function ScheduleData({ props, grid }) {
   const [source, setSource] = useState(null)
   const [message, setMessage] = useState('正在读取活动…')
   const { start, end, community } = props
   useEffect(() => {
-    let disposed = false
-    setSource(null)
-    api(
-      'events?from=' +
-        start +
-        '&to=' +
-        end +
-        (community ? '&community=' + encodeURIComponent(community) : ''),
+    const controller = new AbortController()
+    async function load() {
+      const query = new URLSearchParams({ from: start, to: end })
+      if (community) query.set('community', community)
+      let path = '/api/v1/events?' + query
+      const items = [],
+        names = {}
+      while (path) {
+        const data = await api(
+          path.slice('/api/'.length),
+          'GET',
+          undefined,
+          controller.signal,
+        )
+        for (const e of data.events) {
+          items.push(e)
+          names[e.community] = e.communityName
+        }
+        path = data.next
+        if (items.length >= 1000 && path)
+          throw Error('活动超过 1000 场，请缩短日期范围，分批分享。')
+      }
+      if (!items.length)
+        return setMessage('这个时段还没有活动，请选择其他日期。')
+      setSource({ items, names })
+    }
+    const timer = setTimeout(
+      () =>
+        load().catch((e) => {
+          if (!controller.signal.aborted) setMessage(e.message)
+        }),
+      180,
     )
-      .then((data) => {
-        if (disposed) return
-        const items = data.events
-          .filter(
-            (e) =>
-              e.day >= start &&
-              e.day <= end &&
-              (!community || community === e.community),
-          )
-          .sort(
-            (a, b) =>
-              a.day.localeCompare(b.day) || a.start.localeCompare(b.start),
-          )
-        if (!items.length)
-          return setMessage('这个时段还没有活动，发布后就可以分享了。')
-        setSource({
-          items,
-          names: Object.fromEntries(
-            data.communities.map((c) => [c.slug, c.name]),
-          ),
-        })
-      })
-      .catch((e) => {
-        if (!disposed) setMessage(e.message)
-      })
     return () => {
-      disposed = true
+      clearTimeout(timer)
+      controller.abort()
     }
   }, [start, end, community])
-  if (!source) return <p>{message}</p>
+  if (!source) return <p role="status">{message}</p>
   return (
-    <>
-      {!props.daily && (
-        <div className="modeBar" role="group" aria-label="图片样式">
-          <button aria-pressed={grid} onClick={() => setGrid(true)}>
-            <CalendarDays />
-            日历版
-          </button>
-          <button aria-pressed={!grid} onClick={() => setGrid(false)}>
-            <List />
-            长图版
-          </button>
-        </div>
-      )}
-      <SchedulePreview
-        key={grid ? 'grid' : 'list'}
-        {...{ props, grid, ...source }}
-      />
-    </>
+    <SchedulePreview
+      key={grid ? 'grid' : 'list'}
+      {...{ props, grid, ...source }}
+    />
   )
 }
 
